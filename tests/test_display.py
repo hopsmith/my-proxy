@@ -92,10 +92,10 @@ class Screen(unittest.TestCase):
         ids = {v["name"]: k for k, v in st["nodes"].items()}
         now = time.time()
         st["results"][f"vps1|{ids['🇬🇧⚡Лондон-7 PLUS']}"]["long"] = {"ok": False, "t": now, "secs": 300,
-                                                                     "why": "обрыв на 300 с, дважды"}
-        st["results"][f"vps1|{ids['🇩🇪Германия']}"]["long"] = {"ok": True, "t": now, "secs": 330, "why": ""}
+                                                                     "why": "обрыв на 300 с, дважды", "how": "stream"}
+        st["results"][f"vps1|{ids['🇩🇪Германия']}"]["long"] = {"ok": True, "t": now, "secs": 330, "why": "", "how": "stream"}
         st["results"][f"vps1|{ids['Auto 🇪🇺→ [🚀 Быстрый]']}"]["long"] = {"ok": None, "t": now, "secs": 0,
-                                                                         "why": "источник ответил HTTP 429"}
+                                                                         "why": "источник ответил HTTP 429", "how": "stream"}
         st["long_running"] = [ids["🇳🇱 Нидерланды #2"]]
         const.STATE.write_text(json.dumps(st), encoding="utf-8")
         lines = self.run_cmd(status.cmd_status)

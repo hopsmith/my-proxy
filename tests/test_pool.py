@@ -7,7 +7,7 @@ from unittest import mock
 
 from support import clean_home, outbound, ss
 
-from myproxy import const, links
+from myproxy import const, links, longcheck
 from myproxy.daemon import longwatch, xray_sync
 from myproxy.daemon.manager import Manager
 from myproxy.subscriptions import sub_cache
@@ -97,9 +97,21 @@ class LongAnswers(Pool):
     """Долгие ответы: узел, который их рвёт, в пул не берётся, пока есть другие; проверенные — вперёд;
     вердикт — свойство узла, а не выхода."""
 
-    def long(self, ex, n, ok, age=0, secs=300):
-        r = {"ok": ok, "t": self.now - age, "secs": secs, "why": "" if ok else f"обрыв на {secs} с"}
+    def long(self, ex, n, ok, age=0, secs=300, how=longcheck.LONG_HOW):
+        r = {"ok": ok, "t": self.now - age, "secs": secs, "why": "" if ok else f"обрыв на {secs} с", "how": how}
         self.m.results.setdefault(f"{ex}|{n['id']}", {})["long"] = r
+
+    def test_results_of_the_old_method_do_not_count(self):
+        ns = [node(i) for i in range(3)]
+        self.m.nodes = ns
+        for n in ns:
+            self.check("de", n, 0.1)
+        self.long("de", ns[0], True, how=None)              # проверка Range из сборки до выпуска: слепа к обрыву
+        self.long("de", ns[1], False, how=None)
+        self.assertFalse(self.m.long_good(ns[0]["id"]) or self.m.long_bad(ns[1]["id"]))
+        self.assertTrue(self.m.long_due(ns[0]["id"], const.LONG_TTL, const.LONG_RETRY))
+        self.long("de", ns[1], False, age=-1)               # новая проверка — в счёт
+        self.assertTrue(self.m.long_bad(ns[1]["id"]))
 
     def test_no_long_results_change_nothing(self):
         ns = [node(i) for i in range(5)]
