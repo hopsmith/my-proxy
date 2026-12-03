@@ -1,0 +1,55 @@
+"""Постоянные my-proxy: каталог настроек (MY_PROXY_HOME, по умолчанию ~/.config/my-proxy) и файлы в нём,
+имена службы, настройки по умолчанию (DEFAULTS), параметры xray и сроки свежести проверок."""
+import os
+from pathlib import Path
+
+
+REPO = "hopsmith/my-proxy"
+
+HOME = Path(os.environ.get("MY_PROXY_HOME") or (Path.home() / ".config" / "my-proxy"))
+CONFIG = HOME / "config.json"
+STATE = HOME / "state.json"
+SUBS_DIR = HOME / "subs"
+XRAY_JSON = HOME / "xray.json"
+TEST_JSON = HOME / "xray-test.json"
+XRAY_LOG = HOME / "xray.log"
+TEST_LOG = HOME / "xray-test.log"
+LOG_FILE = HOME / "my-proxy.log"
+LOCK_FILE = HOME / "daemon.lock"
+PID_FILE = HOME / "daemon.pid"
+KEEP_XRAY = HOME / "keep-xray"
+LAUNCHD_LABEL = os.environ.get("MY_PROXY_LABEL", "com.user.my-proxy")
+SYSTEMD_UNIT = "my-proxy.service"
+
+DEFAULTS = {
+    "http_port": 13809,          # HTTP-прокси (Claude Code, curl, браузер через PAC)
+    "socks_port": 13808,         # SOCKS5 (Telegram и т.п.); 0 — выключить
+    "pac_port": 0,               # PAC-файл для браузера; 0 — выключить (у автора 13810)
+    "api_port": 13812,           # API xray, только 127.0.0.1
+    "test_port": 14100,          # с этого порта — временные входы для проверки узлов
+    "subscriptions": [],         # [{"name": "...", "url": "https://..."}]
+    "exits": [],                 # [{"name": "usa", "label": "США", "link": "ss://..."}]
+    "exit": "",                  # активный выход: имя из exits или "node"; пусто — первый из exits
+    "exit_fallback": [],         # запасные выходы, по порядку ("node" сюда не ставится)
+    "node": "auto",              # auto или часть названия узла, который всегда держать в пуле
+    "exclude": [],               # части названий узлов, которые не брать вообще
+    "server": None,              # свой сервер VLESS-REALITY напрямую (режим без подписок, как в V1)
+    "pool_size": 5,            # туннелей в горячем пуле активного выхода
+    "fallback_pool": 2,          # туннелей в пуле каждого запасного выхода
+    "probe_url": "http://www.gstatic.com/generate_204",
+    "check_url": "https://api.anthropic.com/",
+    "speed_url": "https://speed.cloudflare.com/__down?bytes=1000000",
+    "slow_url": "https://speed.cloudflare.com/__down?bytes=300000",
+    "slow_rate": "15k",          # медленный поток ~20 с: ловит узлы, которые рвут длинные ответы
+    "user_agent": "v2rayN/7.13.8",
+    "refresh_minutes": 30,
+    "pac_domains": ["claude.ai", "claude.com", "anthropic.com", "claudeusercontent.com", "clau.de"],
+}
+
+KEEPALIVE = {"tcpKeepAliveIdle": 10, "tcpKeepAliveInterval": 3}
+SKIP_PROTOCOLS = {"freedom", "blackhole", "dns", "loopback"}
+STRATEGY = {"type": "leastLoad", "settings": {
+    "expected": 2, "maxRTT": "3s", "tolerance": 0.34, "baselines": ["1s", "2s"]}}
+GRACE = 6 * 3600             # столько держим узел, пропавший из подписки (если он работает)
+QUICK_TTL = 15 * 60          # результат быстрой проверки считается свежим
+FULL_TTL = 12 * 3600         # результат полной проверки считается свежим

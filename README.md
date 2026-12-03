@@ -127,7 +127,8 @@ my-proxy config edit             # открыть config.json в редакто�
 
 | Версия | Что это | Скачать |
 |---|---|---|
-| **v2.0.0** | Текущая. Подписки, выходные точки, горячий пул, запасной выход, служба, меню | [tar.gz](https://github.com/hopsmith/my-proxy/archive/refs/tags/v2.0.0.tar.gz) |
+| **v2.1.0** | Текущая. То же, что v2.0.0, но код разложен по модулям (пакет `myproxy/`) и есть тесты | [tar.gz](https://github.com/hopsmith/my-proxy/archive/refs/tags/v2.1.0.tar.gz) |
+| v2.0.0 | Подписки, выходные точки, горячий пул, запасной выход, служба, меню | [tar.gz](https://github.com/hopsmith/my-proxy/archive/refs/tags/v2.0.0.tar.gz) |
 | v1.2.0 | Один свой сервер VLESS-REALITY: стабильность (отпечаток safari, долгие ответы, keepalive) | [tar.gz](https://github.com/hopsmith/my-proxy/archive/refs/tags/v1.2.0.tar.gz) |
 | v1.1.0 | Один сервер: поиск xray в Homebrew и рядом с программой | [tar.gz](https://github.com/hopsmith/my-proxy/archive/refs/tags/v1.1.0.tar.gz) |
 | v1.0.0 | Самая первая: один сервер, без подписок | [tar.gz](https://github.com/hopsmith/my-proxy/archive/refs/tags/v1.0.0.tar.gz) |
@@ -155,8 +156,36 @@ my-proxy config edit             # открыть config.json в редакто�
 | `~/.config/my-proxy/state.json` | состояние: пул, результаты проверок |
 | `~/.config/my-proxy/subs/` | сохранённые копии подписок |
 | `~/.config/my-proxy/xray.json`, `xray.log` | конфиг и журнал рабочего xray |
-| `~/.local/share/my-proxy/` | программа (и xray, если его ставил установщик) |
+| `~/.local/share/my-proxy/` | программа: входной файл `my-proxy.py` и пакет `myproxy/` (и xray, если его ставил установщик) |
 
 my-proxy обращается только к вашим подпискам и серверам, к GitHub (проверка обновлений по команде) и к адресам
 проверок: `www.gstatic.com/generate_204`, `speed.cloudflare.com`, `api.anthropic.com` (их можно поменять:
 `my-proxy set`).
+
+## Устройство кода
+
+`my-proxy.py` — только входной файл: он добавляет свой каталог в `sys.path` и вызывает `myproxy.cli.main()`.
+Вся программа — пакет [`myproxy/`](myproxy/__init__.py). Модули перечислены снизу вверх: каждый импортирует только
+те, что выше него.
+
+| Модуль | Что в нём |
+|---|---|
+| `const` | пути (`MY_PROXY_HOME`), имена службы, настройки по умолчанию, постоянные xray и проверок |
+| `util` | журнал решений, JSON-файлы, порты, жив ли процесс |
+| `config` | `config.json`: чтение, перенос старых форматов, сохранение; активный и запасные выходы |
+| `links` | ссылки vless/trojan/ss/vmess и тело подписки → исходящие xray |
+| `subscriptions` | скачивание подписок, трафик и срок, сохранённые копии, общий список узлов |
+| `xray_config` | конфиги xray: цепочки узел → выход, балансировщики и маршрут |
+| `xray` | процесс xray и его API |
+| `probe` | проверки туннелей через временный xray |
+| `daemon/` | служба (`my-proxy --daemon`) — класс `Manager` из частей: `pool` (выбор пула), `xray_sync` (изменения в работающем xray), `watch` (обрывы и смена выхода), `jobs` (фоновые работы), `manager` (главный цикл) |
+| `ui` | оформление и ввод: цвета, форматы, вопросы, выбор стрелками |
+| `service` | управление службой: launchd, systemd или вручную |
+| `commands/` | команды: `status`, `nodes`, `exits`, `subs`, `settings`, `logs`, `control` (start/stop/restart), `setup`, `update`, `menu` |
+| `cli` | справка, старые флаги, разбор команды |
+
+Тесты — на стандартном `unittest`, без сети и без службы:
+
+```sh
+python3 -m unittest discover -s tests -v
+```

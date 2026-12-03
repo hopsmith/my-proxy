@@ -62,6 +62,14 @@ PY="$(command -v python3 || true)"
 command -v curl >/dev/null || die "нужен curl"
 
 app() { "$PY" "$APP_DIR/my-proxy.py" "$@"; }
+# версия программы в каталоге: до 2.1.0 — в my-proxy.py, с 2.1.0 — в пакете myproxy/
+app_version() {
+  local f v
+  for f in "$1/my-proxy.py" "$1/myproxy/__init__.py"; do
+    v="$(sed -n 's/^VERSION = "\(.*\)"/\1/p' "$f" 2>/dev/null | head -n 1 || true)"
+    if [ -n "$v" ]; then printf '%s\n' "$v"; return 0; fi
+  done
+}
 # есть ли терминал для вопросов (при curl | bash stdin занят скриптом, спрашиваем через /dev/tty)
 have_tty() { (: </dev/tty) 2>/dev/null && (: >/dev/tty) 2>/dev/null; }
 
@@ -171,8 +179,8 @@ print(max(tags, key=lambda s: tuple(int(x) for x in s[1:].split("."))) if tags e
 check_major() {
   # переход между версиями (V1 ↔ V2) — только осознанно: многое меняется
   local old new
-  old="$(sed -n 's/^VERSION = "\(.*\)"/\1/p' "$APP_DIR/my-proxy.py" 2>/dev/null | head -n 1 || true)"
-  new="$(sed -n 's/^VERSION = "\(.*\)"/\1/p' "$SRC/my-proxy.py" | head -n 1)"
+  old="$(app_version "$APP_DIR")"
+  new="$(app_version "$SRC")"
   if [ -z "$old" ] || [ "${old%%.*}" = "${new%%.*}" ] || [ "$UPGRADE" = 1 ] || [ "$YES" = 1 ]; then return 0; fi
   echo
   say "сейчас стоит my-proxy $old (V${old%%.*}), ставится $new (V${new%%.*}) — другая версия, многое изменится:"
@@ -226,10 +234,43 @@ install_xray() {
   say "xray установлен: $XRAY"
 }
 
+# файл: копия рядом и переименование поверх прежнего
+replace_file() {  # откуда куда права
+  install -m "$3" "$1" "$2.new.$$"
+  mv -f "$2.new.$$" "$2"
+}
+
+# каталог: новая копия собирается рядом и встаёт на место переименованием
+# (каталог с файлами переименованием не заменить — прежний сначала отходит в сторону и потом удаляется)
+replace_dir() {  # откуда куда
+  local new old
+  new="$(dirname "$2")/.$(basename "$2").new.$$"
+  old="$(dirname "$2")/.$(basename "$2").old.$$"
+  rm -rf "$(dirname "$2")/.$(basename "$2")".new.* "$(dirname "$2")/.$(basename "$2")".old.*
+  cp -R "$1" "$new"
+  find "$new" -name __pycache__ -type d -prune -exec rm -rf {} +
+  chmod -R u=rwX,go=rX "$new"
+  if [ -e "$2" ]; then mv "$2" "$old"; fi
+  if ! mv "$new" "$2"; then
+    if [ -e "$old" ]; then mv "$old" "$2"; fi
+    die "не удалось заменить $2"
+  fi
+  rm -rf "$old"
+}
+
 install_app() {
   mkdir -p "$APP_DIR" "$BIN_DIR" "$CONF_DIR"
   chmod 700 "$CONF_DIR"
-  install -m 755 "$SRC/my-proxy.py" "$APP_DIR/my-proxy.py"
+  if [ -d "$SRC/myproxy" ]; then
+    # с 2.1.0: пакет myproxy/ и входной файл my-proxy.py. Сначала пакет, потом входной файл —
+    # прежний my-proxy.py (вся программа одним файлом) работает до последнего момента
+    replace_dir "$SRC/myproxy" "$APP_DIR/myproxy"
+    replace_file "$SRC/my-proxy.py" "$APP_DIR/my-proxy.py" 755
+  else
+    # версии до 2.1.0 — один файл my-proxy.py; пакет от более новой версии больше не нужен
+    replace_file "$SRC/my-proxy.py" "$APP_DIR/my-proxy.py" 755
+    rm -rf "$APP_DIR/myproxy"
+  fi
   local f
   for f in install.sh README.md CHANGELOG.md; do
     if [ -f "$SRC/$f" ]; then install -m 644 "$SRC/$f" "$APP_DIR/$f"; fi
@@ -239,7 +280,7 @@ install_app() {
 PATH="$APP_DIR/bin:/opt/homebrew/bin:/usr/local/bin:\$PATH" exec "$PY" "$APP_DIR/my-proxy.py" "\$@"
 EOF
   chmod 755 "$BIN_DIR/my-proxy"
-  VER="$(sed -n 's/^VERSION = "\(.*\)"/\1/p' "$APP_DIR/my-proxy.py" | head -n 1)"
+  VER="$(app_version "$APP_DIR")"
   say "my-proxy $VER: $APP_DIR (команда: $BIN_DIR/my-proxy)"
 }
 
