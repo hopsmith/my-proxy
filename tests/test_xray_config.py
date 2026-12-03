@@ -7,11 +7,11 @@ from support import UUID, outbound, ss
 from myproxy import const, links, xray_config
 
 SUB = {"name": "alpha", "url": "https://sub.example.com/a"}
-USA = {"name": "usa", "label": "США", "link": ss(host="192.0.2.20")}
-GE = {"name": "ge", "address": "198.51.100.5", "port": "20443", "method": "2022-blake3-aes-256-gcm",
+DE = {"name": "de", "label": "Германия", "link": ss(host="192.0.2.20")}
+FI = {"name": "fi", "address": "198.51.100.5", "port": "20443", "method": "2022-blake3-aes-256-gcm",
       "password": "FAKE"}
 SRV = {"name": "my", "address": "203.0.113.9", "port": "443", "uuid": UUID, "sni": "www.example.com", "pbk": "PBK"}
-CFG = dict(const.DEFAULTS, subscriptions=[SUB], exits=[USA, GE], exit="usa", exit_fallback=["ge"],
+CFG = dict(const.DEFAULTS, subscriptions=[SUB], exits=[DE, FI], exit="de", exit_fallback=["fi"],
            http_port=12809, socks_port=12808, api_port=12812)
 
 
@@ -22,8 +22,8 @@ def node(i):
 
 class Outbounds(unittest.TestCase):
     def test_exit_outbound_variants(self):
-        self.assertEqual(xray_config.exit_outbound(USA)["protocol"], "shadowsocks")
-        self.assertEqual(xray_config.exit_outbound(GE)["settings"]["servers"],
+        self.assertEqual(xray_config.exit_outbound(DE)["protocol"], "shadowsocks")
+        self.assertEqual(xray_config.exit_outbound(FI)["settings"]["servers"],
                          [{"address": "198.51.100.5", "port": 20443, "method": "2022-blake3-aes-256-gcm",
                            "password": "FAKE"}])
         raw = {"name": "ob", "outbound": dict(outbound("192.0.2.71"), tag="old")}
@@ -52,32 +52,32 @@ class Chains(unittest.TestCase):
 
     def test_exit_goes_through_node(self):
         n = node(2)
-        hop, ch = xray_config.chain_parts(CFG, n, "usa", "p-usa-" + n["id"])
+        hop, ch = xray_config.chain_parts(CFG, n, "de", "p-de-" + n["id"])
         self.assertEqual(hop, dict(n["outbound"], tag="h-" + n["id"]))
-        self.assertEqual(ch["tag"], "p-usa-" + n["id"])
+        self.assertEqual(ch["tag"], "p-de-" + n["id"])
         self.assertEqual(ch["streamSettings"]["sockopt"]["dialerProxy"], "h-" + n["id"])
         self.assertEqual(ch["settings"]["servers"][0]["address"], "192.0.2.20")
 
     def test_direct_nodes_only_without_subscriptions(self):
         self.assertEqual(xray_config.direct_nodes(CFG), [])
-        nodes = xray_config.direct_nodes(dict(CFG, subscriptions=[], server=SRV, exits=[USA, {"name": "bad"}]))
+        nodes = xray_config.direct_nodes(dict(CFG, subscriptions=[], server=SRV, exits=[DE, {"name": "bad"}]))
         self.assertEqual([(n["name"], n["sub"], n["host"]) for n in nodes],
-                         [("my", "direct", "203.0.113.9:443"), ("США", "direct", "192.0.2.20:8388")])
+                         [("my", "direct", "203.0.113.9:443"), ("Германия", "direct", "192.0.2.20:8388")])
         self.assertEqual(nodes[1]["id"], links.node_id(nodes[1]["outbound"]))
 
 
 class Routing(unittest.TestCase):
     def test_balancers_and_rule(self):
-        r = xray_config.routing(CFG, ["ge", "usa"], "usa", True)
-        self.assertEqual([b["tag"] for b in r["balancers"]], ["bal-ge", "bal-usa"])
-        self.assertEqual(r["balancers"][1]["selector"], ["p-usa-"])
+        r = xray_config.routing(CFG, ["fi", "de"], "de", True)
+        self.assertEqual([b["tag"] for b in r["balancers"]], ["bal-fi", "bal-de"])
+        self.assertEqual(r["balancers"][1]["selector"], ["p-de-"])
         self.assertEqual(r["balancers"][1]["fallbackTag"], "fb")
         self.assertEqual(r["rules"], [{"ruleTag": "main", "type": "field", "inboundTag": ["http-in", "socks-in"],
-                                       "balancerTag": "bal-usa"}])
+                                       "balancerTag": "bal-de"}])
 
     def test_no_pool_goes_to_fallback_or_block(self):
-        self.assertEqual(xray_config.routing(CFG, [], "usa", True)["rules"][0]["outboundTag"], "fb")
-        r = xray_config.routing(dict(CFG, socks_port=0), ["ge"], "usa", False)
+        self.assertEqual(xray_config.routing(CFG, [], "de", True)["rules"][0]["outboundTag"], "fb")
+        r = xray_config.routing(dict(CFG, socks_port=0), ["fi"], "de", False)
         self.assertEqual(r["rules"][0]["outboundTag"], "block")
         self.assertEqual(r["rules"][0]["inboundTag"], ["http-in"])
         self.assertNotIn("fallbackTag", r["balancers"][0])
@@ -85,14 +85,14 @@ class Routing(unittest.TestCase):
     def test_build_prod(self):
         a, b = node(1), node(2)
         before = copy.deepcopy([a, b])
-        conf = xray_config.build_prod(CFG, [a, b], {"usa": [a["id"], b["id"], "missing000"], "ge": [b["id"]]},
-                                      ["ge", a["id"]], "usa")
+        conf = xray_config.build_prod(CFG, [a, b], {"de": [a["id"], b["id"], "missing000"], "fi": [b["id"]]},
+                                      ["fi", a["id"]], "de")
         self.assertEqual([a, b], before)
         tags = [o["tag"] for o in conf["outbounds"]]
         self.assertEqual(tags[0], "block")                          # по умолчанию — никуда мимо туннеля
         self.assertEqual(sorted(t for t in tags if t.startswith("h-")), sorted(["h-" + a["id"], "h-" + b["id"]]))
-        self.assertIn("p-usa-" + a["id"], tags)
-        self.assertIn("p-ge-" + b["id"], tags)
+        self.assertIn("p-de-" + a["id"], tags)
+        self.assertIn("p-fi-" + b["id"], tags)
         self.assertIn("fb", tags)
         self.assertEqual(len(tags), len(set(tags)))
         self.assertEqual(conf["inbounds"], [
@@ -102,11 +102,11 @@ class Routing(unittest.TestCase):
         self.assertEqual(conf["api"]["listen"], "127.0.0.1:12812")
         self.assertEqual(conf["log"]["error"], str(const.XRAY_LOG))
         self.assertEqual(conf["burstObservatory"]["subjectSelector"], ["p-"])
-        self.assertEqual(conf["routing"]["rules"][0]["balancerTag"], "bal-usa")
+        self.assertEqual(conf["routing"]["rules"][0]["balancerTag"], "bal-de")
 
     def test_build_prod_without_fallback(self):
         a = node(3)
-        conf = xray_config.build_prod(dict(CFG, socks_port=0), [a], {"node": [a["id"]]}, ["ge", "nope"], "node")
+        conf = xray_config.build_prod(dict(CFG, socks_port=0), [a], {"node": [a["id"]]}, ["fi", "nope"], "node")
         self.assertEqual([o["tag"] for o in conf["outbounds"]], ["block", "p-node-" + a["id"]])
         self.assertEqual(len(conf["inbounds"]), 1)
         self.assertNotIn("fallbackTag", conf["routing"]["balancers"][0])

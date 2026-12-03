@@ -67,8 +67,8 @@ class Format(unittest.TestCase):
 
 
 SUB = {"name": "alpha", "url": "https://sub.example.com/a/SECRET-TOKEN"}
-EXITS = [{"name": "usa", "label": "США", "link": ss(host="192.0.2.20", password="SECRETPW")},
-         {"name": "ge", "address": "198.51.100.5", "port": 20443, "method": "aes-128-gcm", "password": "SECRETPW"},
+EXITS = [{"name": "de", "label": "Германия", "link": ss(host="192.0.2.20", password="SECRETPW")},
+         {"name": "fi", "address": "198.51.100.5", "port": 20443, "method": "aes-128-gcm", "password": "SECRETPW"},
          {"name": "ob", "outbound": {"protocol": "vless", "settings": {
              "vnext": [{"address": "192.0.2.71", "port": 443, "users": [{"id": "OTHER-ID"}]}]}}}]
 SRV = {"name": "my", "address": "203.0.113.9", "port": 443, "uuid": UUID, "sni": "www.example.com", "pbk": "PBK",
@@ -89,8 +89,8 @@ class Settings(unittest.TestCase):
         self.assertEqual(out["server"]["address"], "203.0.113.9")
 
     def test_validate_config_ok(self):
-        self.assertEqual(settings.validate_config({"subscriptions": [SUB], "exits": EXITS, "exit": "ge",
-                                                   "exit_fallback": ["usa"], "pool_size": 6}), [])
+        self.assertEqual(settings.validate_config({"subscriptions": [SUB], "exits": EXITS, "exit": "fi",
+                                                   "exit_fallback": ["de"], "pool_size": 6}), [])
         self.assertEqual(settings.validate_config({"exits": EXITS, "exit": "node"}), [])
 
     def test_validate_config_errors(self):

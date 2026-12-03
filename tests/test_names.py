@@ -18,7 +18,7 @@ RUSSIAN = ["🇷🇺→🇩🇪 Германия 2", "Russia 🇷🇺→ [🏛 �
            "Novosibirsk", "ru 2", "Node (RU)", "RUS 7", "РФ-2", "СПб", "SPB 1", "MSK", "мск 3", "x_ru",
            "🇺🇸🇷🇺 Мост", "Питер-5", "DE [Госуслуги] 4", "Портал госуслуг"]
 NOT_RUSSIAN = ["Auto 🇪🇺→ [🚀 Быстрый]", "🇬🇧⚡Лондон-7 PLUS", "Rubin 🇩🇪", "Peru 🇵🇪", "Prussia DE", "Belarus",
-               "🇧🇾 Belarus 2", "Беларусь", "Белоруссия", "Белороссия", "🇧🇷🇺🇸 Brazil–USA", "Cyprus", "Brussels",
+               "🇧🇾 Belarus 2", "Беларусь", "Белоруссия", "Белороссия", "🇧🇷🇺🇸 Транзит 2", "Cyprus", "Brussels",
                "Truso", "Ruhr", "Abrus", "🇩🇪 Германия 2", "Нидерланды #2"]
 
 

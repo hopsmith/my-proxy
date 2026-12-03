@@ -9,8 +9,8 @@ from support import UUID, clean_home, ss
 from myproxy import config, const
 
 SUB = {"name": "alpha", "url": "https://sub.example.com/a"}
-USA = {"name": "usa", "label": "США", "link": ss(host="192.0.2.20")}
-GE = {"name": "ge", "link": ss(host="192.0.2.21")}
+DE = {"name": "de", "label": "Германия", "link": ss(host="192.0.2.20")}
+FI = {"name": "fi", "link": ss(host="192.0.2.21")}
 RELAY = {"address": "198.51.100.1", "port": 20443, "method": "2022-blake3-aes-256-gcm", "password": "FAKE"}
 
 
@@ -65,25 +65,25 @@ class SaveLoad(unittest.TestCase):
 
 class Exits(unittest.TestCase):
     def test_direct_without_subscriptions(self):
-        c = cfg(exits=[USA], exit="usa", exit_fallback=["ge"])
+        c = cfg(exits=[DE], exit="de", exit_fallback=["fi"])
         self.assertEqual(config.active_exit(c), "direct")
         self.assertEqual(config.fallback_exits(c), [])
         self.assertEqual(config.exit_label(c, "direct"), "свой сервер напрямую")
 
     def test_node_when_no_exits_or_chosen(self):
         self.assertEqual(config.active_exit(cfg(subscriptions=[SUB])), "node")
-        self.assertEqual(config.active_exit(cfg(subscriptions=[SUB], exits=[USA], exit="node")), "node")
+        self.assertEqual(config.active_exit(cfg(subscriptions=[SUB], exits=[DE], exit="node")), "node")
         self.assertEqual(config.exit_label(cfg(), "node"), "прямо с узла")
 
     def test_active_and_fallback(self):
-        c = cfg(subscriptions=[SUB], exits=[USA, GE, {"label": "без имени"}], exit="ge",
-                exit_fallback=["usa", "node", "zz", "ge"])
-        self.assertEqual(config.exit_names(c), ["usa", "ge"])
-        self.assertEqual(config.active_exit(c), "ge")
-        self.assertEqual(config.fallback_exits(c), ["usa"])
-        self.assertEqual(config.active_exit(dict(c, exit="zz")), "usa")      # неизвестный — первый из списка
-        self.assertEqual(config.exit_label(c, "usa"), "США")
-        self.assertEqual(config.exit_label(c, "ge"), "ge")
+        c = cfg(subscriptions=[SUB], exits=[DE, FI, {"label": "без имени"}], exit="fi",
+                exit_fallback=["de", "node", "zz", "fi"])
+        self.assertEqual(config.exit_names(c), ["de", "fi"])
+        self.assertEqual(config.active_exit(c), "fi")
+        self.assertEqual(config.fallback_exits(c), ["de"])
+        self.assertEqual(config.active_exit(dict(c, exit="zz")), "de")      # неизвестный — первый из списка
+        self.assertEqual(config.exit_label(c, "de"), "Германия")
+        self.assertEqual(config.exit_label(c, "fi"), "fi")
         self.assertEqual(config.exit_label(c, "unknown"), "unknown")
 
 

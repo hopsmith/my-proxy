@@ -24,8 +24,8 @@ class Pool(unittest.TestCase):
         clean_home()
         cfg = {"subscriptions": [{"name": "alpha", "url": "https://sub.example.com/a"},
                                  {"name": "beta", "url": "https://sub.example.net/b"}],
-               "exits": [{"name": "usa", "link": ss(host="198.51.100.1")}, {"name": "ge", "link": ss(host="198.51.100.2")}],
-               "exit": "usa", "exit_fallback": ["ge"], "pool_size": 3, "fallback_pool": 1,
+               "exits": [{"name": "de", "link": ss(host="198.51.100.1")}, {"name": "fi", "link": ss(host="198.51.100.2")}],
+               "exit": "de", "exit_fallback": ["fi"], "pool_size": 3, "fallback_pool": 1,
                "http_port": 12809, "socks_port": 12808, "api_port": 12812, "test_port": 12900}
         const.CONFIG.write_text(json.dumps(cfg), encoding="utf-8")
         self.m = Manager()
@@ -42,9 +42,9 @@ class Pool(unittest.TestCase):
 
     def test_server_key_and_live_members(self):
         self.assertEqual(Manager.server_key({"sub": "a", "name": "Нидерланды #2"}), ("a", "нидерланды"))
-        self.assertEqual(Manager.live_members(["p-usa-0000000001", "p-ge-0000000002", "p-usa-00000000zz", "fb",
+        self.assertEqual(Manager.live_members(["p-de-0000000001", "p-fi-0000000002", "p-de-00000000zz", "fb",
                                                "h-0000000003", "block"]),
-                         {"usa": ["0000000001"], "ge": ["0000000002"]})
+                         {"de": ["0000000001"], "fi": ["0000000002"]})
 
     def test_pick_best_unique_servers_and_share_between_subscriptions(self):
         a = [node(i) for i in range(4)]
@@ -52,11 +52,11 @@ class Pool(unittest.TestCase):
         twin = node(20, name="Узел 0 #2", host="192.0.2.10")          # тот же сервер, что a[0]
         self.m.nodes = a + b + [twin]
         for k, n in enumerate(a):
-            self.check("usa", n, 0.1 + k / 100)
+            self.check("de", n, 0.1 + k / 100)
         for k, n in enumerate(b):
-            self.check("usa", n, 0.5 + k / 100)
-        self.check("usa", twin, 0.05)
-        pool = self.m.pick("usa", 3)
+            self.check("de", n, 0.5 + k / 100)
+        self.check("de", twin, 0.05)
+        pool = self.m.pick("de", 3)
         self.assertEqual(len(pool), 3)
         self.assertEqual(len({self.m.node(i)["host"] for i in pool}), 3)               # каждый сервер один раз
         self.assertEqual(sorted(self.m.node(i)["sub"] for i in pool), ["alpha", "alpha", "beta"])
@@ -66,31 +66,31 @@ class Pool(unittest.TestCase):
         ns = [node(i) for i in range(5)]
         self.m.nodes = ns
         for k, n in enumerate(ns):
-            self.check("usa", n, 0.1 + k / 10)
+            self.check("de", n, 0.1 + k / 10)
         self.m.cfg["node"] = "узел 4"
-        self.assertIn(ns[4]["id"], self.m.pick("usa", 2))
-        self.m.results[f"usa|{ns[0]['id']}"]["q_until"] = self.now + 600          # на скамейке
-        self.assertNotIn(ns[0]["id"], self.m.ranked("usa", True))
+        self.assertIn(ns[4]["id"], self.m.pick("de", 2))
+        self.m.results[f"de|{ns[0]['id']}"]["q_until"] = self.now + 600          # на скамейке
+        self.assertNotIn(ns[0]["id"], self.m.ranked("de", True))
 
     def test_desired_with_fallback_exit(self):
         ns = [node(i) for i in range(6)]
         self.m.nodes = ns
         for k, n in enumerate(ns):
-            self.check("usa", n, 0.1 + k / 10)
-            self.check("ge", n, 0.1 + k / 10)
+            self.check("de", n, 0.1 + k / 10)
+            self.check("fi", n, 0.1 + k / 10)
         want, fb = self.m.desired()
-        self.assertEqual(want["usa"], [ns[0]["id"], ns[1]["id"], ns[2]["id"]])
-        self.assertEqual(want["ge"], [ns[3]["id"]])          # запасной выход — на других серверах, если они есть
-        self.assertEqual(fb, ["ge", ns[3]["id"]])
+        self.assertEqual(want["de"], [ns[0]["id"], ns[1]["id"], ns[2]["id"]])
+        self.assertEqual(want["fi"], [ns[3]["id"]])          # запасной выход — на других серверах, если они есть
+        self.assertEqual(fb, ["fi", ns[3]["id"]])
 
     def test_failed_full_check_is_last_resort(self):
         ns = [node(i) for i in range(3)]
         self.m.nodes = ns
-        self.check("usa", ns[0], 0.1, ok=True)
-        self.check("usa", ns[1], 0.05, full=False)                                   # только быстрая проверка
-        self.m.results[f"usa|{ns[2]['id']}"] = {"quick": {"ok": True, "t": self.now, "rtt": 0.01},
+        self.check("de", ns[0], 0.1, ok=True)
+        self.check("de", ns[1], 0.05, full=False)                                   # только быстрая проверка
+        self.m.results[f"de|{ns[2]['id']}"] = {"quick": {"ok": True, "t": self.now, "rtt": 0.01},
                                                  "full": {"ok": False, "t": self.now, "why": "оборвалось"}}
-        self.assertEqual(self.m.pick("usa", 2), [ns[0]["id"], ns[1]["id"]])
+        self.assertEqual(self.m.pick("de", 2), [ns[0]["id"], ns[1]["id"]])
 
 
 class Adopt(unittest.TestCase):

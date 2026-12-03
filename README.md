@@ -69,7 +69,7 @@ curl -fsSL https://raw.githubusercontent.com/hopsmith/my-proxy/main/install.sh |
 ```sh
 my-proxy                 # коротко: работает ли, через что, есть ли связь
 my-proxy status          # подробно: пул туннелей, проверки, подписки, внешний IP
-my-proxy exit georgia    # переключиться на другую выходную точку (без обрыва)
+my-proxy exit fi         # переключиться на другую выходную точку (без обрыва)
 my-proxy logs -f         # следить за журналом
 my-proxy menu            # меню настроек: стрелки ↑↓, Enter, q — назад
 ```
@@ -84,11 +84,11 @@ my-proxy sub add https://… [ИМЯ]   # добавить подписку
 my-proxy sub update                # обновить сейчас
 my-proxy sub off ИМЯ | on ИМЯ | rm ИМЯ | rename ИМЯ НОВОЕ
 
-my-proxy exit                          # выходные точки
-my-proxy exit add usa 'ss://…' 'США'   # добавить свою (ss:// или vless://)
-my-proxy exit usa                      # сделать активной
-my-proxy exit fallback georgia         # запасные (через запятую; none — без запасных)
-my-proxy exit node                     # без своего сервера: выход прямо с узлов подписки
+my-proxy exit                              # выходные точки
+my-proxy exit add de 'ss://…' 'Германия'   # добавить свою (ss:// или vless://)
+my-proxy exit de                           # сделать активной
+my-proxy exit fallback fi                  # запасные (через запятую; none — без запасных)
+my-proxy exit node                         # без своего сервера: выход прямо с узлов подписки
 
 my-proxy nodes                   # все узлы и результаты проверок
 my-proxy prefer Нидерланды       # держать узел в пуле, пока он проходит проверки (auto — только автовыбор)
