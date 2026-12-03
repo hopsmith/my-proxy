@@ -1,18 +1,21 @@
-"""Команда my-proxy logs [-f] [N]: журнал решений службы с подсветкой; -f — следить."""
+"""Команда my-proxy logs [-f] [N]: журнал решений службы с подсветкой; -f — следить. Названия узлов
+на экране — без эмодзи (файл журнала не меняется)."""
 import time
 
 from ..const import LOG_FILE
+from ..names import safe_text
 from ..ui import paint
 
 
 def color_log(line):
+    shown = safe_text(line)
     if "EPISODE START" in line or "не прошла" in line or "не запустился" in line:
-        return paint(line, "bad")
+        return paint(shown, "bad")
     if "EPISODE END" in line or "снова" in line:
-        return paint(line, "ok")
+        return paint(shown, "ok")
     if "⚠" in line or "не обновилась" in line or "не удалось" in line or "выход:" in line:
-        return paint(line, "warn")
-    return line
+        return paint(shown, "warn")
+    return shown
 
 
 def cmd_logs(args):

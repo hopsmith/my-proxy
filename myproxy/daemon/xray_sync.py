@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ..config import active_exit
 from ..const import HOME, XRAY_JSON
+from ..subscriptions import russian_nodes
 from ..util import _alive, port_free, write_json
 from ..xray import kill_pids, start_xray, xray_pids
 from ..xray_config import build_prod, chain_parts, routing
@@ -137,19 +138,25 @@ class XraySyncMixin:
                        f"пул {sum(len(v) for v in self.members.values())}")
 
     def adopt_xray(self):
-        """Подхватить уже работающий xray (после обновления/перезапуска службы) — без обрыва."""
+        """Подхватить уже работающий xray (после обновления/перезапуска службы) — без обрыва.
+        Узлы в России, оставшиеся в нём от прежней версии, подхвату не мешают: первое же применение
+        пула уберёт их через API, без перезапуска xray."""
         pids = xray_pids(XRAY_JSON)
         if len(pids) == 1 and self.api.alive():
             tags = self.api.tags() or []
             members = self.live_members(tags)
             known = {n["id"] for n in self.nodes}
-            if all(i in known for ids in members.values() for i in ids):
+            ru = russian_nodes(self.cfg)
+            if all(i in known or i in ru for ids in members.values() for i in ids):
                 self.members = members
                 if "fb" not in tags:
                     self.fb = None
                 self.xray_pid = pids[0]
                 self.xray_started = time.time()
                 self.event(f"подхватил работающий xray (PID {pids[0]}) без перезапуска")
+                gone = sorted({ru[i] for ids in members.values() for i in ids if i in ru})
+                if gone:
+                    self.event("узлы в России уходят из пула: " + ", ".join(gone))
                 return True
         if pids:
             kill_pids(pids)

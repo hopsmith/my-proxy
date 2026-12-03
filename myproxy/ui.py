@@ -41,6 +41,14 @@ def short(s, n):
     return s if len(s) <= n else s[:max(1, n - 1)] + "…"
 
 
+def plural(n, one, few, many):
+    """Слово при числе: plural(n, "узел", "узла", "узлов")."""
+    n = abs(int(n))
+    if n % 10 == 1 and n % 100 != 11:
+        return one
+    return few if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else many
+
+
 def fmt_dur(d):
     d = int(max(0, d))
     if d < 90:

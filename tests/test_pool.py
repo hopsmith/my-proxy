@@ -3,11 +3,14 @@
 import json
 import time
 import unittest
+from unittest import mock
 
 from support import clean_home, outbound, ss
 
-from myproxy import const
+from myproxy import const, links
+from myproxy.daemon import xray_sync
 from myproxy.daemon.manager import Manager
+from myproxy.subscriptions import sub_cache
 
 
 def node(i, sub="alpha", name=None, host=None):
@@ -88,6 +91,51 @@ class Pool(unittest.TestCase):
         self.m.results[f"usa|{ns[2]['id']}"] = {"quick": {"ok": True, "t": self.now, "rtt": 0.01},
                                                  "full": {"ok": False, "t": self.now, "why": "оборвалось"}}
         self.assertEqual(self.m.pick("usa", 2), [ns[0]["id"], ns[1]["id"]])
+
+
+class Adopt(unittest.TestCase):
+    """Подхват работающего xray после обновления: туннели через узлы в России, оставшиеся от прежней версии,
+    подхвату не мешают (их уберёт первое применение пула), а совсем неизвестные — как раньше: xray заново."""
+
+    def setUp(self):
+        clean_home()
+        self.ok = {"name": "🇩🇪 Узел 1", "outbound": outbound("de1.example.com")}
+        self.ru = {"name": "🇷🇺→🇩🇪 Узел 2", "outbound": outbound("ru2.example.com")}
+        cfg = {"subscriptions": [{"name": "alpha", "url": "https://sub.example.com/a"}],
+               "exits": [{"name": "vps1", "link": ss(host="vps1.example.net")}], "exit": "vps1",
+               "http_port": 12809, "socks_port": 0, "api_port": 12812, "test_port": 12900}
+        const.CONFIG.write_text(json.dumps(cfg), encoding="utf-8")
+        cache = sub_cache({"name": "alpha"})
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_text(json.dumps({"name": "alpha", "nodes": [self.ok, self.ru]}), encoding="utf-8")
+        self.m = Manager()
+        self.ok_id, self.ru_id = (links.node_id(n["outbound"]) for n in (self.ok, self.ru))
+        self.m.nodes = [{"id": self.ok_id, "name": self.ok["name"], "sub": "alpha", "host": "de1.example.com:443",
+                         "outbound": self.ok["outbound"]}]
+        self.killed = []
+
+    def tearDown(self):
+        clean_home()
+
+    def adopt(self, tags):
+        with mock.patch.object(xray_sync, "xray_pids", return_value=[4242]), \
+                mock.patch.object(xray_sync, "kill_pids", side_effect=self.killed.append), \
+                mock.patch.object(self.m.api, "alive", return_value=True), \
+                mock.patch.object(self.m.api, "tags", return_value=tags):
+            return self.m.adopt_xray()
+
+    def test_leftover_russian_tunnels_do_not_block_adoption(self):
+        ok = self.adopt(["block", f"h-{self.ok_id}", f"p-vps1-{self.ok_id}", f"h-{self.ru_id}", f"p-vps1-{self.ru_id}"])
+        self.assertTrue(ok)
+        self.assertEqual(self.killed, [])
+        self.assertEqual(self.m.members, {"vps1": [self.ok_id, self.ru_id]})
+        log = const.LOG_FILE.read_text(encoding="utf-8")
+        self.assertIn("подхватил работающий xray (PID 4242) без перезапуска", log)
+        self.assertIn("узлы в России уходят из пула: 🇷🇺→🇩🇪 Узел 2", log)
+
+    def test_unknown_tunnels_still_restart_xray(self):
+        self.assertFalse(self.adopt(["block", f"p-vps1-{self.ok_id}", "p-vps1-00000000ff"]))
+        self.assertEqual(self.killed, [[4242]])
 
 
 if __name__ == "__main__":

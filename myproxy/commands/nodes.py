@@ -1,12 +1,13 @@
 """Команды my-proxy nodes (все узлы и результаты проверок), prefer (какой узел держать в пуле)
-и exclude (какие узлы не брать)."""
+и exclude (какие узлы не брать). Узлы в России не берутся никогда — nodes говорит, сколько их."""
 import time
 
 from ..config import active_exit, exit_label, load_config, save_config
 from ..const import STATE
+from ..names import safe_name
 from ..service import notify_daemon
-from ..subscriptions import all_nodes
-from ..ui import fail, fmt_dur, paint, short, width
+from ..subscriptions import all_nodes, russian_nodes
+from ..ui import fail, fmt_dur, paint, plural, short, width
 from ..util import read_json
 from ..xray_config import direct_nodes
 
@@ -40,12 +41,15 @@ def cmd_nodes():
     w = max(20, min(40, width() - 60))
     for rank, _, n, state in rows:
         mark = paint("●", "ok") if rank == 0 else " "
-        print(f" {mark} {short(n['sub'], 8):>8} · {short(n['name'], w):<{w}} {state}")
+        print(f" {mark} {short(n['sub'], 8):>8} · {short(safe_name(n['name']), w):<{w}} {state}")
     if st.get("invalid"):
         print(paint(f"(пропущено узлов, которые не понимает установленный xray: {len(st['invalid'])})", "dim"))
     excl = cfg.get("exclude") or []
     if excl:
         print(paint("не берутся узлы с текстом: " + ", ".join(excl), "dim"))
+    ru = len(russian_nodes(cfg))
+    if ru:
+        print(paint(f"не используются: {ru} {plural(ru, 'узел', 'узла', 'узлов')} в России", "dim"))
 
 
 def cmd_use(arg):

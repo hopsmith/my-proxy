@@ -6,9 +6,10 @@ import time
 from .. import VERSION
 from ..config import active_exit, exit_label, fallback_exits, load_config
 from ..const import CONFIG, STATE
+from ..names import in_russia, safe_name
 from ..service import daemon_pid, svc
 from ..subscriptions import sub_cache
-from ..ui import dot, fail, fmt_age, fmt_bytes, fmt_dur, paint, short, width
+from ..ui import dot, fail, fmt_age, fmt_bytes, fmt_dur, paint, plural, short, width
 from ..util import read_json
 
 
@@ -19,6 +20,9 @@ def sub_line(s, color=True):
     if s.get("enabled", True) is False:
         parts.append(p("выключена", "dim"))
     parts.append(f"{len(cache.get('nodes', []))} узлов" if cache else p("ещё не скачана", "warn"))
+    ru = sum(1 for n in cache.get("nodes", []) if in_russia(n["name"]))
+    if ru:
+        parts.append(f"не используются: {ru} {plural(ru, 'узел', 'узла', 'узлов')} в России")
     if cache.get("fetched_t"):
         parts.append(f"обновлена {fmt_age(cache['fetched_t'])} назад")
     info = cache.get("info") or {}
@@ -36,7 +40,7 @@ def sub_line(s, color=True):
     if cache.get("last_error") and cache.get("error_t", 0) > cache.get("fetched_t", 0):
         parts.append(p(f"не обновляется: {short(cache['last_error'], 60)}", "bad"))
     title = cache.get("title") or ""
-    return (f"«{title}» · " if title and title.lower() != s["name"] else "") + " · ".join(parts)
+    return (f"«{safe_name(title)}» · " if title and title.lower() != s["name"] else "") + " · ".join(parts)
 
 
 def check_line(st):
@@ -108,10 +112,11 @@ def cmd_status():
             live = (f"p-{ex}-{i}" in sel) if ex == act and sel else True
             speed = f"{f['speed'] / 1e6:.1f} МБ/с" if f.get("speed") else "—"
             tail = "" if f.get("ok") else paint("  пока только быстрая проверка", "dim")
-            print(f"  {dot(live)} {short(n['sub'], 8):>8} · {short(n['name'], w):<{w}} {q.get('rtt', 0):5.2f} с {speed:>9}{tail}")
+            name = short(safe_name(n["name"]), w)      # без эмодзи: иначе в терминале съезжают столбцы
+            print(f"  {dot(live)} {short(n['sub'], 8):>8} · {name:<{w}} {q.get('rtt', 0):5.2f} с {speed:>9}{tail}")
     if st.get("fb"):
         ex, i = st["fb"]
-        print(f"Резерв на крайний случай: {nodes.get(i, {}).get('name', i)} → {ex}")
+        print(f"Резерв на крайний случай: {safe_name(nodes.get(i, {}).get('name', i))} → {ex}")
     print(check_line(st))
     for s in cfg["subscriptions"]:
         print(f"Подписка {s['name']}: {sub_line(s)}")

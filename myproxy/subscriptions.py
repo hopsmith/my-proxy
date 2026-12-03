@@ -1,6 +1,6 @@
 """Подписки: скачивание (через свой прокси, напрямую, через другие VPN-клиенты), заголовки о трафике
 и сроке, сохранённые копии в subs/ (пропавшие узлы держатся ещё GRACE) и общий список узлов
-из всех подписок."""
+из всех подписок (узлы в России в него не попадают никогда)."""
 import base64
 import os
 import subprocess
@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .const import GRACE, SUBS_DIR
 from .links import decode_subscription, node_host, node_id
+from .names import in_russia
 from .util import port_open, read_json, slug, ts, write_json
 
 
@@ -121,18 +122,29 @@ def refresh_subscriptions(cfg, via_proxy=True, only=None):
     return out
 
 
-def all_nodes(cfg):
-    out, seen = [], set()
-    excl = [x.lower() for x in (cfg.get("exclude") or []) if x]
+def sub_nodes(cfg):
+    """Узлы включённых подписок по порядку, с недавно пропавшими: (подписка, узел, id)."""
     for s in cfg["subscriptions"]:
         if s.get("enabled", True) is False:
             continue
         cache = read_json(sub_cache(s), {}) or {}
         for n in cache.get("nodes", []) + list((cache.get("recent") or {}).values()):
-            ob = n["outbound"]
-            nid = node_id(ob)
-            if nid in seen or any(x in n["name"].lower() for x in excl):
-                continue
-            seen.add(nid)
-            out.append({"id": nid, "name": n["name"], "sub": s["name"], "outbound": ob, "host": node_host(ob)})
+            yield s, n, node_id(n["outbound"])
+
+
+def all_nodes(cfg):
+    """Узлы, из которых служба выбирает: без своих исключений (exclude) и без узлов в России."""
+    out, seen = [], set()
+    excl = [x.lower() for x in (cfg.get("exclude") or []) if x]
+    for s, n, nid in sub_nodes(cfg):
+        if nid in seen or in_russia(n["name"]) or any(x in n["name"].lower() for x in excl):
+            continue
+        seen.add(nid)
+        ob = n["outbound"]
+        out.append({"id": nid, "name": n["name"], "sub": s["name"], "outbound": ob, "host": node_host(ob)})
     return out
+
+
+def russian_nodes(cfg):
+    """Узлы включённых подписок, которые в России, — {id: название}: служба их не берёт никуда."""
+    return {nid: n["name"] for _s, n, nid in sub_nodes(cfg) if in_russia(n["name"])}

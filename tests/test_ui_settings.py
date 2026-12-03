@@ -53,6 +53,12 @@ class Format(unittest.TestCase):
                 os.environ["NO_COLOR"] = "1"
                 self.assertFalse(ui._color_on())
 
+    def test_plural(self):
+        words = ("узел", "узла", "узлов")
+        got = {n: ui.plural(n, *words) for n in (0, 1, 2, 4, 5, 11, 12, 14, 21, 22, 25, 101, 111, 112)}
+        self.assertEqual(got, {0: "узлов", 1: "узел", 2: "узла", 4: "узла", 5: "узлов", 11: "узлов", 12: "узлов",
+                               14: "узлов", 21: "узел", 22: "узла", 25: "узлов", 101: "узел", 111: "узлов", 112: "узлов"})
+
     def test_need_and_fail(self):
         self.assertEqual(ui.need(["a", "b"], 1, "usage"), "b")
         for args in (["a"], ["a", ""]):
