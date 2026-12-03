@@ -35,7 +35,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 REPO = "hopsmith/my-proxy"
 
 HOME = Path(os.environ.get("MY_PROXY_HOME") or (Path.home() / ".config" / "my-proxy"))
@@ -228,13 +228,19 @@ def build_xray_config(cfg):
 
 # ======================================================================= xray: процесс
 
+# службы (launchd, systemd) запускают нас без brew в PATH; install.sh кладёт скачанный xray
+# в ~/.local/share/my-proxy/bin
+XRAY_DIRS = ["/opt/homebrew/bin", "/usr/local/bin", str(Path.home() / ".local/share/my-proxy/bin")]
+
+
 def xray_bin():
-    return shutil.which("xray")
+    return shutil.which("xray") or shutil.which("xray", path=":".join(XRAY_DIRS))
 
 
 def no_xray_text():
-    return ("xray не найден в PATH.\n"
-            "Установите его: запустите install.sh из репозитория my-proxy или brew install xray")
+    return ("xray не найден ни в PATH, ни в " + ", ".join(XRAY_DIRS) + ".\n"
+            "Установите его: запустите install.sh из репозитория my-proxy (он скачает xray) "
+            "или brew install xray")
 
 
 def xray_pids():
