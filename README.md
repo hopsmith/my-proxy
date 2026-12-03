@@ -1,4 +1,4 @@
-# my-proxy — V1 (v1.1.0)
+# my-proxy — V1 (v1.2.0)
 
 > Это версия **1.x**: один свой сервер VLESS-REALITY, без подписок — то, с чего проект начинался.
 > Текущая версия — **V2**: несколько подписок и выходных точек, горячий пул туннелей, запасной выход, меню.
@@ -13,7 +13,7 @@ macOS или Linux, нужны `python3` (3.8+) и `curl`; xray-core устан�
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/hopsmith/my-proxy/main/install.sh | bash -s -- \
-  --version v1.1.0 --server 'vless://UUID@IP:443?security=reality&sni=…&pbk=…&sid=…&flow=xtls-rprx-vision#my-server'
+  --version v1.2.0 --server 'vless://UUID@IP:443?security=reality&sni=…&pbk=…&sid=…&flow=xtls-rprx-vision#my-server'
 ```
 
 Нужен свой сервер с xray и входом VLESS + REALITY (его можно поднять, например, скриптом

@@ -35,7 +35,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 REPO = "hopsmith/my-proxy"
 
 HOME = Path(os.environ.get("MY_PROXY_HOME") or (Path.home() / ".config" / "my-proxy"))
@@ -49,7 +49,9 @@ LEGACY = Path.home() / ".config" / "xray" / "tunnel.json"   # настройки
 DEFAULT_HTTP_PORT = 13809
 DEFAULT_FLOW = "xtls-rprx-vision"
 # Отпечаток TLS (uTLS), под который маскируется REALITY, если в настройках нет fp.
-DEFAULT_FP = "chrome"
+# chrome DPI в России распознаёт и глушит: поток обрывается после первых килобайт.
+# safari проходит.
+DEFAULT_FP = "safari"
 CHECK_URL = "https://api.anthropic.com/"
 IP_URL = "https://api.ipify.org"
 
@@ -209,8 +211,11 @@ def build_xray_config(cfg):
     return {
         # access: none — не писать на диск каждое соединение (куда ходили программы)
         "log": {"loglevel": "warning", "error": str(XRAY_LOG), "access": "none"},
-        # connIdle 10: соединение, по которому 10 с не идут данные, закрывается — зависшие не копятся
-        "policy": {"levels": {"0": {"connIdle": 10}}},
+        # Таймауты. handshake: сервер не ответил на рукопожатие за 8 с — соединение рвётся.
+        # connIdle был 10 с и обрывал любой ответ, где 10 с не шли данные (долгий потоковый
+        # ответ API, git clone большого репозитория): программа получала «Connection reset by peer».
+        # Теперь 300 с (по умолчанию в xray), а мёртвое соединение с сервером ловит TCP keepalive ниже.
+        "policy": {"levels": {"0": {"handshake": 8, "connIdle": 300, "uplinkOnly": 5, "downlinkOnly": 10}}},
         "inbounds": [{"tag": "http-in", "listen": "127.0.0.1", "port": cfg["http_port"], "protocol": "http"}],
         # весь трафик уходит в первый исходящий — на сервер
         "outbounds": [
@@ -220,7 +225,10 @@ def build_xray_config(cfg):
              "streamSettings": {
                  "network": "tcp", "security": "reality",
                  "realitySettings": {"serverName": srv["sni"], "fingerprint": srv["fp"],
-                                     "publicKey": srv["pbk"], "shortId": srv["sid"]}}},
+                                     "publicKey": srv["pbk"], "shortId": srv["sid"]},
+                 # keepalive: оборванное соединение с сервером видно через ~10 с тишины
+                 # и несколько проб, а не через часы
+                 "sockopt": {"tcpKeepAliveIdle": 10, "tcpKeepAliveInterval": 3}}},
             {"tag": "direct", "protocol": "freedom"},
         ],
     }
@@ -359,6 +367,7 @@ def cmd_status(cfg, full=False, started=False):
     print(f"Сервер: {srv['name']} — {srv['address']}:{srv['port']}")
     if not full:
         return
+    print(f"Отпечаток TLS (fp): {srv['fp']}")
     if not pid:
         return
     ok, out, err = via_proxy(port, CHECK_URL, "-o", "/dev/null", "-w", "%{http_code} %{time_total}")
