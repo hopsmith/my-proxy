@@ -1,0 +1,8 @@
+# только публичное: секреты живут вне репозитория (../my-proxy-private)
+private/
+*.local.json
+config.json
+tunnel.json
+CREDENTIALS*
+.DS_Store
+__pycache__/
