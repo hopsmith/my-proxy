@@ -1,14 +1,21 @@
 """Проверка туннелей: временный xray с отдельным входом на каждую проверяемую цепочку (Bench) и проверки
-через curl — быстрая (задержка) и полная (1 МБ и медленный поток ~20 с через всю цепочку)."""
+через curl — быстрая (задержка) и полная (1 МБ и медленный поток ~20 с через всю цепочку). Порты проверок
+долгих ответов (long_ports) Bench не занимает: у тех свой временный xray."""
 import hashlib
 import re
 import subprocess
 import time
 
-from .const import HOME, TEST_JSON, TEST_LOG
+from .const import HOME, LONG_PORT_OFFSET, LONG_SLOTS, TEST_JSON, TEST_LOG
 from .util import port_free, port_open, write_json
 from .xray import kill_pids, start_xray, xray_pids
 from .xray_config import chain_parts
+
+
+def long_ports(cfg):
+    """Входы временных xray проверки долгих ответов: test_port+200…"""
+    lo = cfg["test_port"] + LONG_PORT_OFFSET
+    return range(lo, lo + LONG_SLOTS)
 
 
 def curl_via(port, url, max_time, extra=()):
@@ -64,8 +71,9 @@ class Bench:
     def __enter__(self):
         hops, obs, inb, rules = {}, [], [], []
         port = self.cfg["test_port"]
+        busy = long_ports(self.cfg)
         for key, node, ex in self.items:
-            while not port_free(port):
+            while port in busy or not port_free(port):
                 port += 1
             tag = "t" + hashlib.sha1(key.encode()).hexdigest()[:10]
             hop, ch = chain_parts(self.cfg, node, ex, tag)

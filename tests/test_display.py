@@ -87,6 +87,28 @@ class Screen(unittest.TestCase):
         self.assertEqual(len({cells(r[:r.index("годен")]) for r in rows}), 1, "\n".join(rows))
         self.assertIn("не используются: 2 узла в России", lines)
 
+    def test_long_answers_are_marked_and_counted(self):
+        st = json.loads(const.STATE.read_text(encoding="utf-8"))
+        ids = {v["name"]: k for k, v in st["nodes"].items()}
+        now = time.time()
+        st["results"][f"vps1|{ids['🇬🇧⚡Лондон-7 PLUS']}"]["long"] = {"ok": False, "t": now, "secs": 300,
+                                                                     "why": "обрыв на 300 с, дважды"}
+        st["results"][f"vps1|{ids['🇩🇪Германия']}"]["long"] = {"ok": True, "t": now, "secs": 330, "why": ""}
+        st["results"][f"vps1|{ids['Auto 🇪🇺→ [🚀 Быстрый]']}"]["long"] = {"ok": None, "t": now, "secs": 0,
+                                                                         "why": "источник ответил HTTP 429"}
+        st["long_running"] = [ids["🇳🇱 Нидерланды #2"]]
+        const.STATE.write_text(json.dumps(st), encoding="utf-8")
+        lines = self.run_cmd(status.cmd_status)
+        row = next(x for x in lines if "GB Лондон-7 PLUS" in x)
+        self.assertTrue(row.endswith("  рвёт долгие ответы (300 с)"), row)
+        self.assertNotIn("рвёт", next(x for x in lines if "DE Германия " in x and x.startswith("  ● ")))
+        self.assertIn("Долгие ответы: проверено 2 узла, держат 1 · рвут: 1 · сейчас проверяются: 1", lines)
+        rows = [x for x in lines if x.startswith("  ● ")]
+        self.assertEqual(len({cells(r[:r.index(" с ")]) for r in rows}), 1)       # столбцы по-прежнему ровные
+        lines = self.run_cmd(nodes_cmd.cmd_nodes)
+        self.assertTrue(any("GB Лондон-7 PLUS" in x and "рвёт долгие ответы (300 с)" in x for x in lines))
+        self.assertIn("долгие ответы (дольше 5 мин): проверено 2 узла, держат 1", lines)
+
     def test_all_nodes_and_count(self):
         cfg = {"subscriptions": [{"name": "alpha", "url": "x"}], "exclude": ["peru"]}
         self.assertEqual([n["name"] for n in all_nodes(cfg)], [n for n in NAMES if n not in RU and "Peru" not in n])

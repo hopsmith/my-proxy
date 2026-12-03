@@ -1,5 +1,5 @@
 """Служба целиком: Manager — состояние (state.json), события в журнал, PAC-файл для браузера,
-сигналы и главный цикл; остальное он берёт из частей pool, xray_sync, watch и jobs."""
+сигналы и главный цикл; остальное он берёт из частей pool, xray_sync, watch, jobs и longwatch."""
 import fcntl
 import json
 import os
@@ -11,25 +11,28 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from .. import VERSION
 from ..config import active_exit, fallback_exits, load_config
 from ..const import HOME, KEEP_XRAY, LOCK_FILE, PID_FILE, STATE, TEST_JSON, XRAY_JSON, XRAY_LOG
+from ..longcheck import kill_long_xrays
 from ..subscriptions import refresh_subscriptions
 from ..util import log, read_json, ts, write_json
 from ..xray import XrayAPI, kill_pids, xray_bin, xray_pids
 from .jobs import JobsMixin
+from .longwatch import LongWatchMixin
 from .pool import PoolMixin
 from .watch import WatchMixin
 from .xray_sync import XraySyncMixin
 
 
-class Manager(PoolMixin, XraySyncMixin, WatchMixin, JobsMixin):
+class Manager(PoolMixin, XraySyncMixin, WatchMixin, JobsMixin, LongWatchMixin):
     """Служба: состояние, события, PAC и главный цикл. Части — PoolMixin (daemon/pool.py),
-    XraySyncMixin (daemon/xray_sync.py), WatchMixin (daemon/watch.py), JobsMixin (daemon/jobs.py)."""
+    XraySyncMixin (daemon/xray_sync.py), WatchMixin (daemon/watch.py), JobsMixin (daemon/jobs.py),
+    LongWatchMixin (daemon/longwatch.py)."""
 
     def __init__(self):
         self.cfg = load_config()
         self.api = XrayAPI(self.cfg)
         self.lock = threading.RLock()
         st = read_json(STATE, {}) or {}
-        self.results = st.get("results", {})        # "exit|node_id" -> {"quick", "full", "q_until", "q_level"}
+        self.results = st.get("results", {})        # "exit|node_id" -> {"quick", "full", "long", "q_until", "q_level"}
         self.members = st.get("members", {})        # exit -> [node_id]
         self.fb = st.get("fb")                      # [exit, node_id] | None
         self.effective = st.get("effective_exit") or active_exit(self.cfg)
@@ -62,6 +65,11 @@ class Manager(PoolMixin, XraySyncMixin, WatchMixin, JobsMixin):
         self.log_pos = 0
         self.log_ino = None
         self.last_check = {}
+        self.long_running = {}                      # node_id -> (exit, номер временного xray) — идёт проверка
+        self.long_next = 0                          # раньше этого времени следующую проверку не начинать
+        self.long_turn = 0                          # с какого источника из long_urls начать следующую
+        self.long_warned = set()                    # (exit, node_id): уже предупредили, что оставлен на крайний случай
+        self.long_src_warned = 0
         self.timers = {"refresh": time.time() + 120, "quick": time.time() + 300,
                        "requalify": time.time() + 6 * 3600, "check": time.time() + 60, "state": 0}
 
@@ -85,7 +93,7 @@ class Manager(PoolMixin, XraySyncMixin, WatchMixin, JobsMixin):
                 "results": {k: v for k, v in self.results.items() if k.split("|", 1)[1] in nodes},
                 "valid": sorted(self.valid), "invalid": sorted(self.invalid),
                 "last_check": self.last_check, "events": self.events, "episodes": self.episodes,
-                "saved": time.time()})
+                "long_running": sorted(self.long_running), "saved": time.time()})
 
     # ---------------------------------------------------------------- PAC
     def serve_pac(self):
@@ -167,6 +175,7 @@ class Manager(PoolMixin, XraySyncMixin, WatchMixin, JobsMixin):
         self.serve_pac()
         threading.Thread(target=self.worker, daemon=True).start()
         threading.Thread(target=self.checker, daemon=True).start()
+        threading.Thread(target=self.long_loop, daemon=True).start()
         self.enqueue("quick")
         self.enqueue("refresh")
         now = time.time()
@@ -203,6 +212,7 @@ class Manager(PoolMixin, XraySyncMixin, WatchMixin, JobsMixin):
         self.save_state()
         with self.job_cv:
             self.job_cv.notify_all()
+        kill_long_xrays()                            # проверки долгих ответов новая служба начнёт заново
         if KEEP_XRAY.exists():
             KEEP_XRAY.unlink()
             log("служба остановлена, xray оставлен работать (обновление/перезапуск службы)")

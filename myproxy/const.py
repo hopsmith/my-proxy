@@ -1,5 +1,6 @@
 """Постоянные my-proxy: каталог настроек (MY_PROXY_HOME, по умолчанию ~/.config/my-proxy) и файлы в нём,
-имена службы, настройки по умолчанию (DEFAULTS), параметры xray и сроки свежести проверок."""
+имена службы, настройки по умолчанию (DEFAULTS), параметры xray, сроки свежести проверок и порядок
+проверки долгих ответов."""
 import os
 from pathlib import Path
 
@@ -14,6 +15,7 @@ XRAY_JSON = HOME / "xray.json"
 TEST_JSON = HOME / "xray-test.json"
 XRAY_LOG = HOME / "xray.log"
 TEST_LOG = HOME / "xray-test.log"
+LONG_LOG = HOME / "xray-long.log"           # временные xray проверки долгих ответов: xray-long-N.json
 LOG_FILE = HOME / "my-proxy.log"
 LOCK_FILE = HOME / "daemon.lock"
 PID_FILE = HOME / "daemon.pid"
@@ -41,6 +43,9 @@ DEFAULTS = {
     "speed_url": "https://speed.cloudflare.com/__down?bytes=1000000",
     "slow_url": "https://speed.cloudflare.com/__down?bytes=300000",
     "slow_rate": "15k",          # медленный поток ~20 с: ловит узлы, которые рвут длинные ответы
+    "long_secs": 330,            # долгие ответы: столько секунд должно продержаться одно соединение через цепочку
+    # долгие ответы: большие файлы с поддержкой Range — по соединению с ними раз в 15 с просится 1 КБ
+    "long_urls": ["https://proof.ovh.net/files/1Gb.dat", "https://ash-speed.hetzner.com/1GB.bin"],
     "user_agent": "v2rayN/7.13.8",
     "refresh_minutes": 30,
     "pac_domains": ["claude.ai", "claude.com", "anthropic.com", "claudeusercontent.com", "clau.de"],
@@ -53,3 +58,9 @@ STRATEGY = {"type": "leastLoad", "settings": {
 GRACE = 6 * 3600             # столько держим узел, пропавший из подписки (если он работает)
 QUICK_TTL = 15 * 60          # результат быстрой проверки считается свежим
 FULL_TTL = 12 * 3600         # результат полной проверки считается свежим
+LONG_TTL = 24 * 3600         # проверка долгих ответов узла повторяется раз в сутки
+LONG_RETRY = 3600            # источник не отдал файл — снова не раньше чем через час
+LONG_SLOTS = 3               # проверок долгих ответов одновременно, всего
+LONG_PER_EXIT = 2            # … из них до одного выхода
+LONG_GAP = 60                # между запусками проверок, с: не пачкой — источники отвечают 429
+LONG_PORT_OFFSET = 200       # входы этих проверок — test_port+200…; временный xray проверок (Bench) их не берёт

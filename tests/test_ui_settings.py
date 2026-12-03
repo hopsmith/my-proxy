@@ -1,14 +1,16 @@
 """Оформление (myproxy.ui), скрытие секретов и проверка настроек (myproxy.commands.settings), подсветка журнала."""
+import contextlib
 import copy
 import io
 import os
 import unittest
 from unittest import mock
 
-from support import UUID, ss
+from support import UUID, clean_home, ss
 
 from myproxy import const, ui
 from myproxy.commands import logs, settings
+from myproxy.config import load_config
 
 
 class Format(unittest.TestCase):
@@ -109,6 +111,28 @@ class Settings(unittest.TestCase):
 
     def test_settable_keys_exist_in_defaults(self):
         self.assertLessEqual(set(settings.SETTABLE), set(const.DEFAULTS))
+
+    def test_long_answer_settings(self):
+        clean_home()
+        out = io.StringIO()
+        with mock.patch.object(settings, "notify_daemon"), contextlib.redirect_stdout(out):
+            settings.cmd_set(["long_urls", "https://a.example.com/1.bin,", "https://b.example.net/2.bin"])
+            settings.cmd_set(["long_secs", "600"])
+            for bad, msg in ((["long_urls", "ftp://x"], "нужны ссылки"), (["long_urls", ","], "нужны ссылки"),
+                             (["long_secs", "59"], "от 60 до 1800"), (["long_secs", "1801"], "от 60 до 1800")):
+                with self.assertRaisesRegex(ui.UserError, msg):
+                    settings.cmd_set(bad)
+            settings.cmd_set([])
+        cfg = load_config()
+        self.assertEqual(cfg["long_urls"], ["https://a.example.com/1.bin", "https://b.example.net/2.bin"])
+        self.assertEqual(cfg["long_secs"], 600)
+        self.assertIn("https://a.example.com/1.bin, https://b.example.net/2.bin", out.getvalue())
+        self.assertEqual(settings.validate_config({"long_secs": 330, "long_urls": const.DEFAULTS["long_urls"]}), [])
+        errs = "\n".join(settings.validate_config({"long_secs": 30, "long_urls": "https://x.example.com"}))
+        self.assertIn("long_secs: нужно число от 60 до 1800", errs)
+        self.assertIn("long_urls: нужен список ссылок", errs)
+        self.assertTrue(settings.validate_config({"long_urls": []}))
+        clean_home()
 
 
 class LogColors(unittest.TestCase):

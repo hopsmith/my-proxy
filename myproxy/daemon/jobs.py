@@ -142,7 +142,7 @@ class JobsMixin:
         if self.fb and self.node(self.fb[1]):
             items.append((self.fb[0], self.node(self.fb[1])))
         act = active_exit(self.cfg)
-        spare = [i for i in self.ranked(act, True) if i not in self.members.get(act, [])][:4]
+        spare = [i for i in self.ranked(act, True) if i not in self.members.get(act, []) and not self.long_bad(i)][:4]
         items += [(act, self.node(i)) for i in spare]
         self.run_tests(items, "quick", parallel=10)
         dead = [(ex, n["id"]) for ex, n in items if not self.quick_ok(ex, n["id"])]
@@ -166,7 +166,7 @@ class JobsMixin:
         self.qualify(act, 12)
         with self.lock:
             cur = list(self.members.get(act, []))
-            best = [i for i in self.ranked(act, True) if i not in cur]
+            best = [i for i in self.ranked(act, True) if i not in cur and not self.long_bad(i)]
             if cur and best:
                 worst = max(cur, key=lambda i: self.score(act, i))
                 if self.score(act, best[0]) < 0.6 * self.score(act, worst):

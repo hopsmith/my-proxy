@@ -1,13 +1,15 @@
 """Служба, часть «пул»: список узлов (без тех, что не понимает установленный xray), проверки через
 временный xray, рейтинг по результатам и выбор пула: лучшие, каждый сервер один раз, от одной
-подписки — не больше своей доли; резервный туннель на крайний случай."""
+подписки — не больше своей доли; сначала узлы, которые держат долгие ответы, а те, что их рвут, —
+только если других нет; резервный туннель на крайний случай."""
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from ..config import active_exit, fallback_exits
+from ..config import active_exit, exit_names, fallback_exits
 from ..const import FULL_TTL, QUICK_TTL
 from ..links import node_names
+from ..longcheck import long_last, long_verdict
 from ..probe import Bench, test_full, test_quick
 from ..subscriptions import all_nodes
 from ..util import deep
@@ -101,6 +103,30 @@ class PoolMixin:
                and (self.full_ok(ex, n["id"]) if need_full else self.quick_ok(ex, n["id"]))]
         return sorted(ids, key=lambda i: self.score(ex, i))
 
+    # ---------------------------------------------------------------- долгие ответы: свойство узла, не выхода
+    def long_exits(self):
+        return exit_names(self.cfg) + ["node", "direct"]
+
+    def long_bad(self, nid):
+        """Узел рвёт долгие ответы (последняя проверка до любого выхода)."""
+        v = long_verdict(self.results, nid, self.long_exits())
+        return bool(v) and v.get("ok") is False
+
+    def long_good(self, nid):
+        v = long_verdict(self.results, nid, self.long_exits())
+        return bool(v) and v.get("ok") is True
+
+    def long_due(self, nid, ttl, retry):
+        """Пора проверить долгие ответы: не проверялся, вердикт старше ttl, источник не отдал файл раньше retry."""
+        r = long_last(self.results, nid, self.long_exits())
+        if not r:
+            return True
+        return time.time() - r.get("t", 0) >= (retry if r.get("ok") is None else ttl)
+
+    def long_first(self, ids):
+        """Проверенные на долгие ответы — вперёд, остальные — за ними; внутри групп порядок прежний."""
+        return sorted(ids, key=lambda i: 0 if self.long_good(i) else 1)
+
     def full_failed(self, ex, nid):
         f = self.results.get(f"{ex}|{nid}", {}).get("full") or {}
         return bool(f) and not f.get("ok") and time.time() - f.get("t", 0) < FULL_TTL
@@ -116,6 +142,10 @@ class PoolMixin:
         остаются, пока не стали заметно хуже лучших, — меньше лишних перестановок."""
         full = self.ranked(ex, True)
         quick = [i for i in self.ranked(ex, False) if i not in full and not self.full_failed(ex, i)]
+        bad = {i for i in full + quick if self.long_bad(i)}       # рвут долгие ответы: только если других нет
+        full_bad, quick_bad = [i for i in full if i in bad], [i for i in quick if i in bad]
+        full = self.long_first([i for i in full if i not in bad])
+        quick = self.long_first([i for i in quick if i not in bad])
         chosen, hosts, keys, per_sub = [], set(), set(), {}
         subs = {self.node(i)["sub"] for i in full + quick}
         quota = -(-size // max(1, len(subs)))
@@ -139,7 +169,7 @@ class PoolMixin:
                 if pref in self.node(i)["name"].lower() and take(i, limit=False):
                     break
         if full:
-            bar = self.score(ex, full[min(size, len(full)) - 1]) + 0.3
+            bar = sorted(self.score(ex, i) for i in full)[min(size, len(full)) - 1] + 0.3
             for i in keep:
                 if i in full and self.score(ex, i) <= bar:
                     take(i)
@@ -155,6 +185,9 @@ class PoolMixin:
                         pass
                     if len(chosen) >= size:
                         break
+        if not chosen:          # годных нет совсем: лучше туннель, который рвёт долгие ответы, чем никакого
+            for i in full_bad + quick_bad:
+                take(i, limit=False)
         return chosen
 
     def desired(self):
@@ -171,8 +204,12 @@ class PoolMixin:
                 fb = [ex, want[ex][0]]
         if not fb:
             spare = [i for i in self.ranked(act, True) + self.ranked(act, False) if i not in want[act]]
-            if cur and cur[0] == act and cur[1] in spare:
-                fb = cur
-            elif spare:
-                fb = [act, spare[0]]
+            good = [i for i in spare if not self.long_bad(i)]
+            for group in (good, spare):                  # узел, который рвёт долгие ответы, — только если других нет
+                if cur and cur[0] == act and cur[1] in group:
+                    fb = cur
+                elif group:
+                    fb = [act, group[0]]
+                if fb:
+                    break
         return want, fb

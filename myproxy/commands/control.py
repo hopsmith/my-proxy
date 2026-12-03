@@ -2,6 +2,7 @@
 import time
 
 from ..const import CONFIG, HOME, KEEP_XRAY, TEST_JSON, XRAY_JSON
+from ..longcheck import kill_long_xrays
 from ..service import daemon_pid, restart_keep_xray, service_kind, svc
 from ..ui import fail
 from ..xray import kill_pids, xray_pids
@@ -34,6 +35,7 @@ def cmd_stop():
             break
         time.sleep(0.25)
     kill_pids(xray_pids(XRAY_JSON) + xray_pids(TEST_JSON))
+    kill_long_xrays()
     print("остановлено" + (" (снова запустится при входе в систему или по my-proxy start)" if service_kind() != "manual" else ""))
 
 

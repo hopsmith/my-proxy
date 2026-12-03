@@ -2,6 +2,7 @@
 секретами; config edit — правка в редакторе с проверкой перед сохранением)."""
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -27,14 +28,24 @@ SETTABLE = {
     "test_port": (int, 1024, 65000, "с этого порта — временные входы для проверок"),
     "probe_url": (str, None, None, "адрес для проверки туннелей"),
     "check_url": (str, None, None, "адрес для сквозной проверки связи"),
+    "long_secs": (int, 60, 1800, "долгие ответы: сколько секунд должно продержаться соединение"),
+    "long_urls": (list, None, None, "долгие ответы: большие файлы с Range (через запятую)"),
 }
+
+
+def shown(v):
+    return ", ".join(v) if isinstance(v, list) else str(v)
+
+
+def is_url(v):
+    return isinstance(v, str) and v.startswith(("http://", "https://"))
 
 
 def cmd_set(args):
     cfg = load_config()
     if not args:
         for k, (_t, _lo, _hi, label) in SETTABLE.items():
-            print(f"  {k:<16} {str(cfg[k]):<34} {paint(label, 'dim')}")
+            print(f"  {k:<16} {shown(cfg[k]):<34} {paint(label, 'dim')}")
         print(paint("my-proxy set КЛЮЧ ЗНАЧЕНИЕ", "dim"))
         return
     if len(args) < 2 or args[0] not in SETTABLE:
@@ -45,6 +56,10 @@ def cmd_set(args):
         if not raw.isdigit() or not lo <= int(raw) <= hi:
             fail(f"{key}: нужно число от {lo} до {hi}")
         val = int(raw)
+    elif typ is list:
+        val = [u for u in re.split(r"[,\s]+", " ".join(args[1:])) if u]
+        if not val or not all(is_url(u) for u in val):
+            fail(f"{key}: нужны ссылки http(s)://… через запятую")
     else:
         if not raw.startswith(("http://", "https://")):
             fail(f"{key}: нужна ссылка http(s)://…")
@@ -55,7 +70,7 @@ def cmd_set(args):
         return
     cfg[key] = val
     save_config(cfg)
-    print(f"{key}: {old} → {val}")
+    print(f"{key}: {shown(old)} → {shown(val)}")
     if key == "pac_port" and daemon_pid():
         restart_keep_xray()
         print(paint("служба перезапущена (xray не трогали)", "dim"))
@@ -99,6 +114,8 @@ def validate_config(data):
                 errs.append(f"{k}: нужно число от {lo} до {hi}")
             if typ is str and not str(v).startswith(("http://", "https://")):
                 errs.append(f"{k}: нужна ссылка http(s)://…")
+            if typ is list and not (isinstance(v, list) and v and all(is_url(u) for u in v)):
+                errs.append(f'{k}: нужен список ссылок ["https://…", …]')
     subs = data.get("subscriptions", [])
     if not isinstance(subs, list):
         errs.append("subscriptions: нужен список [ … ]")

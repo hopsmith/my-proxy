@@ -8,7 +8,7 @@ from unittest import mock
 from support import clean_home, outbound, ss
 
 from myproxy import const, links
-from myproxy.daemon import xray_sync
+from myproxy.daemon import longwatch, xray_sync
 from myproxy.daemon.manager import Manager
 from myproxy.subscriptions import sub_cache
 
@@ -91,6 +91,136 @@ class Pool(unittest.TestCase):
         self.m.results[f"de|{ns[2]['id']}"] = {"quick": {"ok": True, "t": self.now, "rtt": 0.01},
                                                  "full": {"ok": False, "t": self.now, "why": "оборвалось"}}
         self.assertEqual(self.m.pick("de", 2), [ns[0]["id"], ns[1]["id"]])
+
+
+class LongAnswers(Pool):
+    """Долгие ответы: узел, который их рвёт, в пул не берётся, пока есть другие; проверенные — вперёд;
+    вердикт — свойство узла, а не выхода."""
+
+    def long(self, ex, n, ok, age=0, secs=300):
+        r = {"ok": ok, "t": self.now - age, "secs": secs, "why": "" if ok else f"обрыв на {secs} с"}
+        self.m.results.setdefault(f"{ex}|{n['id']}", {})["long"] = r
+
+    def test_no_long_results_change_nothing(self):
+        ns = [node(i) for i in range(5)]
+        self.m.nodes = ns
+        for k, n in enumerate(ns):
+            self.check("de", n, 0.1 + k / 10)
+        self.assertEqual(self.m.pick("de", 3), [n["id"] for n in ns[:3]])
+
+    def test_cutter_is_skipped_while_others_work(self):
+        ns = [node(i) for i in range(5)]
+        self.m.nodes = ns
+        for k, n in enumerate(ns):
+            self.check("de", n, 0.1 + k / 10)
+        self.long("fi", ns[0], False)                       # рвёт до другого выхода — значит, рвёт сам узел
+        self.long("de", ns[3], None)                        # источник не отдал файл: не вина узла
+        pool = self.m.pick("de", 3)
+        self.assertNotIn(ns[0]["id"], pool)
+        self.assertEqual(pool, [ns[1]["id"], ns[2]["id"], ns[3]["id"]])
+        self.m.cfg["node"] = "узел 0"                       # даже «держать в пуле» не берёт его, пока есть другие
+        self.assertNotIn(ns[0]["id"], self.m.pick("de", 3))
+
+    def test_cutters_only_as_last_resort(self):
+        ns = [node(i) for i in range(3)]
+        self.m.nodes = ns
+        for k, n in enumerate(ns):
+            self.check("de", n, 0.1 + k / 10)
+            self.long("de", n, False)
+        self.assertEqual(self.m.pick("de", 2), [ns[0]["id"], ns[1]["id"]])     # лучше такие, чем никаких
+        self.long("de", ns[2], True)
+        self.assertEqual(self.m.pick("de", 2), [ns[2]["id"]])                  # есть годный — только он
+
+    def test_tested_chains_go_first_and_latest_verdict_wins(self):
+        ns = [node(i) for i in range(4)]
+        self.m.nodes = ns
+        for k, n in enumerate(ns):
+            self.check("de", n, 0.1 + k / 10)
+        self.long("de", ns[2], True, age=50)
+        self.assertEqual(self.m.pick("de", 2), [ns[2]["id"], ns[0]["id"]])
+        self.long("fi", ns[2], False, age=100)              # старый вердикт до другого выхода — не в счёт
+        self.assertTrue(self.m.long_good(ns[2]["id"]))
+        self.long("fi", ns[2], False)                       # новый — рвёт
+        self.assertTrue(self.m.long_bad(ns[2]["id"]))
+
+    def test_current_member_that_cuts_is_replaced(self):
+        ns = [node(i) for i in range(4)]
+        self.m.nodes = ns
+        for k, n in enumerate(ns):
+            self.check("de", n, 0.1 + k / 10)
+        keep = [ns[0]["id"], ns[1]["id"]]
+        self.assertEqual(self.m.pick("de", 2, keep), keep)
+        self.long("de", ns[0], False)
+        self.assertEqual(self.m.pick("de", 2, keep), [ns[1]["id"], ns[2]["id"]])
+
+    def test_reserve_avoids_cutters(self):
+        self.m.cfg["exit_fallback"] = []
+        ns = [node(i) for i in range(4)]
+        self.m.nodes = ns
+        for k, n in enumerate(ns):
+            self.check("de", n, 0.1 + k / 10)
+        self.m.cfg["pool_size"] = 2
+        self.long("de", ns[2], False)
+        want, fb = self.m.desired()
+        self.assertEqual(want["de"], [ns[0]["id"], ns[1]["id"]])
+        self.assertEqual(fb, ["de", ns[3]["id"]])
+
+    def test_what_to_check_and_when(self):
+        ns = [node(i) for i in range(8)]
+        self.m.nodes = ns
+        for k, n in enumerate(ns):
+            self.check("de", n, 0.1 + k / 10)
+        self.m.members = {"de": [ns[2]["id"], ns[1]["id"]], "fi": [ns[5]["id"]]}
+        self.m.fb = ["fi", ns[6]["id"]]
+        self.m.cfg["pool_size"] = 2
+        self.long("de", ns[1], True, age=3600)              # проверен час назад — рано
+        self.long("de", ns[0], False, age=25 * 3600)        # рвал больше суток назад — пора снова
+        self.long("de", ns[3], None, age=600)               # источник не ответил 10 мин назад — рано
+        self.long("de", ns[4], None, age=2 * 3600)          # … 2 часа назад — пора
+        todo = self.m.long_candidates()
+        self.assertEqual([(ex, i) for ex, i in todo],
+                         [("de", ns[2]["id"]), ("fi", ns[5]["id"]), ("fi", ns[6]["id"]),
+                          ("de", ns[0]["id"]), ("de", ns[4]["id"])])
+
+    def test_warning_when_a_cutter_stays_and_report_moves_it_out(self):
+        ns = [node(i) for i in range(2)]
+        self.m.nodes = ns
+        for n in ns:
+            self.check("de", n, 0.1)
+            self.long("de", n, False)
+        self.m.members = {"de": [ns[0]["id"]]}
+        self.m.warn_long()
+        self.m.warn_long()                                  # предупреждает один раз
+        log = const.LOG_FILE.read_text(encoding="utf-8")
+        self.assertEqual(log.count("рвёт долгие ответы, но других рабочих туннелей до de нет"), 1)
+        self.m.long_report("de", ns[0]["id"], {"ok": False, "t": self.now, "secs": 300, "why": "обрыв на 300 с"})
+        self.assertIn("Узел 0: рвёт долгие ответы (обрыв на 300 с) — уходит из пула",
+                      const.LOG_FILE.read_text(encoding="utf-8"))
+        self.assertEqual(self.m.jobs, ["repool"])
+
+    def test_tick_spreads_checks_and_limits_them(self):
+        ns = [node(i) for i in range(6)]
+        self.m.nodes = ns
+        for k, n in enumerate(ns):
+            self.check("de", n, 0.1 + k / 10)
+        self.m.members = {"de": [n["id"] for n in ns[:4]]}
+        self.m.cfg["pool_size"] = 4
+        started = []
+        with mock.patch.object(longwatch.threading, "Thread",
+                               side_effect=lambda target, args, daemon: mock.Mock(start=lambda: started.append(args))):
+            self.m.started = self.now - 60
+            self.m.long_tick()
+            self.assertEqual(started, [])                       # первые 2 минуты служба собирает пул
+            self.m.started = self.now - 600
+            self.m.long_tick()
+            self.m.long_tick()                                  # следующая — не сразу, а через LONG_GAP+
+            self.assertEqual(started, [("de", ns[0]["id"], 0, 0)])
+            for _ in range(3):
+                self.m.long_next = 0
+                self.m.long_tick()
+        self.assertEqual(started[1], ("de", ns[1]["id"], 1, 1))  # источники — по очереди
+        self.assertEqual(len(started), 2)                       # до одного выхода — не больше двух сразу
+        self.assertEqual(self.m.long_running, {ns[0]["id"]: ("de", 0), ns[1]["id"]: ("de", 1)})
 
 
 class Adopt(unittest.TestCase):

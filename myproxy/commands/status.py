@@ -1,11 +1,12 @@
 """Команды my-proxy (коротко: работает ли, через что, есть ли связь) и my-proxy status (подробно:
-пул, проверки, подписки, внешний IP)."""
+пул, проверки, долгие ответы, подписки, внешний IP)."""
 import subprocess
 import time
 
 from .. import VERSION
-from ..config import active_exit, exit_label, fallback_exits, load_config
+from ..config import active_exit, exit_label, exit_names, fallback_exits, load_config
 from ..const import CONFIG, STATE
+from ..longcheck import long_note, long_summary, long_verdict
 from ..names import in_russia, safe_name
 from ..service import daemon_pid, svc
 from ..subscriptions import sub_cache
@@ -55,6 +56,20 @@ def check_line(st):
     return txt + f" · сбоев за сутки: {len(eps)}" + (f" (~{fmt_dur(sum(b - a + 15 for a, b in eps))})" if eps else "")
 
 
+def long_line(cfg, st):
+    """Долгие ответы (дольше 5 минут): сколько узлов проверено и сколько их держат."""
+    if not cfg.get("long_urls"):
+        return "Долгие ответы: не проверяются (список long_urls пуст)"
+    nodes, res = st.get("nodes", {}), st.get("results", {})
+    checked, good = long_summary(res, list(nodes), exit_names(cfg) + ["node", "direct"])
+    running = len(st.get("long_running") or [])
+    txt = (f"Долгие ответы: проверено {checked} {plural(checked, 'узел', 'узла', 'узлов')}, держат {good}"
+           if checked else "Долгие ответы: ещё не проверялись")
+    if checked > good:
+        txt += " · " + paint(f"рвут: {checked - good}", "warn")
+    return txt + (f" · сейчас проверяются: {running}" if running else "")
+
+
 def cmd_short():
     if not daemon_pid():
         if not CONFIG.exists():
@@ -102,6 +117,7 @@ def cmd_status():
         print(paint(f"  ▲ сейчас через {eff}: туннели до {act} не отвечают", "warn"))
     nodes, res = st.get("nodes", {}), st.get("results", {})
     sel = set(sum((st.get("selects") or {}).values(), []))
+    exits = exit_names(cfg) + ["node", "direct"]
     w = max(20, min(40, width() - 44))
     for ex, ids in (st.get("members") or {}).items():
         print(f"Пул → {ex}: {len(ids)}" + ("" if ex == act else " (запасной выход)"))
@@ -112,12 +128,18 @@ def cmd_status():
             live = (f"p-{ex}-{i}" in sel) if ex == act and sel else True
             speed = f"{f['speed'] / 1e6:.1f} МБ/с" if f.get("speed") else "—"
             tail = "" if f.get("ok") else paint("  пока только быстрая проверка", "dim")
+            note = long_note(long_verdict(res, i, exits))
+            if note:
+                tail += paint(f"  {note}", "bad")             # в пуле только потому, что других нет
             name = short(safe_name(n["name"]), w)      # без эмодзи: иначе в терминале съезжают столбцы
             print(f"  {dot(live)} {short(n['sub'], 8):>8} · {name:<{w}} {q.get('rtt', 0):5.2f} с {speed:>9}{tail}")
     if st.get("fb"):
         ex, i = st["fb"]
-        print(f"Резерв на крайний случай: {safe_name(nodes.get(i, {}).get('name', i))} → {ex}")
+        note = long_note(long_verdict(res, i, exits))
+        print(f"Резерв на крайний случай: {safe_name(nodes.get(i, {}).get('name', i))} → {ex}"
+              + (paint(f"  {note}", "bad") if note else ""))
     print(check_line(st))
+    print(long_line(cfg, st))
     for s in cfg["subscriptions"]:
         print(f"Подписка {s['name']}: {sub_line(s)}")
     if pid:

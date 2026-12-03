@@ -90,6 +90,7 @@ class XraySyncMixin:
                 self.event(f"пул −: {names(rem)}{why}")
             if fb_changed:
                 self.event("резерв: " + (names([tuple(self.fb)]) if self.fb else "нет"))
+            self.warn_long()
             self.save_state()
 
     def set_route(self, effective, reason):

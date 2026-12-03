@@ -1,9 +1,10 @@
-"""Команды my-proxy nodes (все узлы и результаты проверок), prefer (какой узел держать в пуле)
-и exclude (какие узлы не брать). Узлы в России не берутся никогда — nodes говорит, сколько их."""
+"""Команды my-proxy nodes (все узлы и результаты проверок, в том числе долгих ответов), prefer (какой узел
+держать в пуле) и exclude (какие узлы не брать). Узлы в России не берутся никогда — nodes говорит, сколько их."""
 import time
 
-from ..config import active_exit, exit_label, load_config, save_config
+from ..config import active_exit, exit_label, exit_names, load_config, save_config
 from ..const import STATE
+from ..longcheck import long_note, long_summary, long_verdict
 from ..names import safe_name
 from ..service import notify_daemon
 from ..subscriptions import all_nodes, russian_nodes
@@ -18,6 +19,7 @@ def cmd_nodes():
     act = active_exit(cfg)
     res = st.get("results", {})
     members = set((st.get("members") or {}).get(act, []))
+    exits = exit_names(cfg) + ["node", "direct"]
     rows = []
     for n in all_nodes(cfg) + direct_nodes(cfg):
         r = res.get(f"{act}|{n['id']}", {})
@@ -35,6 +37,10 @@ def cmd_nodes():
         if r.get("q_until", 0) > time.time():
             state += paint(f" · на скамейке ещё {fmt_dur(r['q_until'] - time.time())}", "warn")
             rank = 3.5
+        note = long_note(long_verdict(res, n["id"], exits))
+        if note:
+            state += paint(f" · {note}", "bad")
+            rank = max(rank, 2.5)
         rows.append((0 if n["id"] in members else rank, q.get("rtt", 9), n, state))
     rows.sort(key=lambda x: (x[0], x[1]))
     print(f"Узлы до выхода {act} ({exit_label(cfg, act)}); {paint('●', 'ok')} — в пуле сейчас")
@@ -47,6 +53,11 @@ def cmd_nodes():
     excl = cfg.get("exclude") or []
     if excl:
         print(paint("не берутся узлы с текстом: " + ", ".join(excl), "dim"))
+    ids = [n["id"] for _, _, n, _ in rows]
+    checked, good = long_summary(res, ids, exits)
+    if checked:
+        print(paint(f"долгие ответы (дольше 5 мин): проверено {checked} {plural(checked, 'узел', 'узла', 'узлов')}, "
+                    f"держат {good}", "dim"))
     ru = len(russian_nodes(cfg))
     if ru:
         print(paint(f"не используются: {ru} {plural(ru, 'узел', 'узла', 'узлов')} в России", "dim"))
