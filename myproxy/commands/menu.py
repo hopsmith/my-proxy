@@ -47,7 +47,8 @@ def menu_exits():
             if a is not None:
                 pause()
         elif k == len(names):
-            print("Ссылка на свою выходную точку: ss://… (Shadowsocks, в т.ч. 2022) или vless://…")
+            print("Ссылка на свою выходную точку: vless://… (лучше VLESS с шифрованием, см. server/README.md) "
+                  "или ss://… — но не Shadowsocks-2022: он рвёт долгие ответы")
             link = ask("Ссылка (Enter — отмена)")
             if link:
                 name = ask("Короткое имя латиницей", slug(link_name(link) or "exit", allow_dash=False))

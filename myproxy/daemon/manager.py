@@ -67,9 +67,10 @@ class Manager(PoolMixin, XraySyncMixin, WatchMixin, JobsMixin, LongWatchMixin):
         self.last_check = {}
         self.long_running = {}                      # node_id -> (exit, номер временного xray) — идёт проверка
         self.long_next = 0                          # раньше этого времени следующую проверку не начинать
-        self.long_turn = 0                          # с какого источника из long_urls начать следующую
+        self.long_turn = 0                          # с какого брокера из long_urls начать следующую
         self.long_warned = set()                    # (exit, node_id): уже предупредили, что оставлен на крайний случай
         self.long_src_warned = 0
+        self.long_exit_warned = {}                  # exit -> когда сказали, что рвёт, похоже, сам выход
         self.timers = {"refresh": time.time() + 120, "quick": time.time() + 300,
                        "requalify": time.time() + 6 * 3600, "check": time.time() + 60, "state": 0}
 

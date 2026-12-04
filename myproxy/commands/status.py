@@ -12,6 +12,7 @@ from ..service import daemon_pid, svc
 from ..subscriptions import sub_cache
 from ..ui import dot, fail, fmt_age, fmt_bytes, fmt_dur, paint, plural, short, width
 from ..util import read_json
+from ..xray_config import ss2022_exits
 
 
 def sub_line(s, color=True):
@@ -54,6 +55,18 @@ def check_line(st):
     else:
         txt = paint(f"СВЯЗИ НЕТ: {lc.get('out')}", "bad")
     return txt + f" · сбоев за сутки: {len(eps)}" + (f" (~{fmt_dur(sum(b - a + 15 for a, b in eps))})" if eps else "")
+
+
+def ss2022_line(cfg):
+    """Используемые выходы на Shadowsocks-2022: долгие ответы через них обрываются (см. links.ss2022)."""
+    act = active_exit(cfg)
+    used = exit_names(cfg) if act == "direct" else [act] + fallback_exits(cfg)
+    cut = [x for x in ss2022_exits(cfg) if x in used]
+    if not cut:
+        return ""
+    return paint(f"  ▲ {plural(len(cut), 'выход', 'выходы', 'выходы')} {', '.join(cut)} — Shadowsocks-2022: xray "
+                 "закрывает такие соединения после 5 минут без данных, долгие ответы (вызовы советника) обрываются. "
+                 "Как перевести выход: server/README.md", "warn")
 
 
 def long_line(cfg, st):
@@ -115,6 +128,8 @@ def cmd_status():
     print(f"Выход: {paint(act, 'b')} — {exit_label(cfg, act)}" + (f" · запасные: {', '.join(fbx)}" if fbx else ""))
     if pid and eff != act:
         print(paint(f"  ▲ сейчас через {eff}: туннели до {act} не отвечают", "warn"))
+    if ss2022_line(cfg):
+        print(ss2022_line(cfg))
     nodes, res = st.get("nodes", {}), st.get("results", {})
     sel = set(sum((st.get("selects") or {}).values(), []))
     exits = exit_names(cfg) + ["node", "direct"]

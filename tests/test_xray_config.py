@@ -41,6 +41,13 @@ class Outbounds(unittest.TestCase):
                          {"serverName": "www.example.com", "fingerprint": "safari", "publicKey": "PBK", "shortId": ""})
 
 
+class Shadowsocks2022Exits(unittest.TestCase):
+    def test_which_exits_cut_silence(self):
+        self.assertEqual(xray_config.ss2022_exits(CFG), ["fi"])                  # fi — 2022-blake3-aes-256-gcm
+        self.assertEqual(xray_config.ss2022_exits(dict(CFG, exits=[DE, {"name": "broken"}, FI])), ["fi"])
+        self.assertEqual(xray_config.ss2022_exits(dict(CFG, exits=[DE])), [])
+
+
 class Chains(unittest.TestCase):
     def test_node_and_direct_are_single_hop(self):
         n = node(1)

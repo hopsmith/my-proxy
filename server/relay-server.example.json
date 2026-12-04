@@ -1,15 +1,15 @@
 {
   "log": { "loglevel": "warning" },
+  "policy": { "levels": { "0": { "connIdle": 3600 } } },
   "inbounds": [
     {
       "tag": "relay-in",
       "listen": "0.0.0.0",
       "port": 20443,
-      "protocol": "shadowsocks",
+      "protocol": "vless",
       "settings": {
-        "method": "2022-blake3-aes-256-gcm",
-        "password": "ВСТАВЬТЕ-СЮДА-КЛЮЧ: openssl rand -base64 32",
-        "network": "tcp,udp"
+        "clients": [ { "id": "ВСТАВЬТЕ-СЮДА-ID: xray uuid" } ],
+        "decryption": "ВСТАВЬТЕ-СЮДА-СТРОКУ-decryption: xray vlessenc"
       }
     }
   ],

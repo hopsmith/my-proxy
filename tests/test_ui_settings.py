@@ -116,22 +116,24 @@ class Settings(unittest.TestCase):
         clean_home()
         out = io.StringIO()
         with mock.patch.object(settings, "notify_daemon"), contextlib.redirect_stdout(out):
-            settings.cmd_set(["long_urls", "https://a.example.com/1.bin,", "https://b.example.net/2.bin"])
+            settings.cmd_set(["long_urls", "mqtt://a.example.com,", "mqtt://b.example.net:1884"])
             settings.cmd_set(["long_secs", "600"])
-            for bad, msg in ((["long_urls", "ftp://x"], "нужны ссылки"), (["long_urls", ","], "нужны ссылки"),
+            for bad, msg in ((["long_urls", "https://x.example.com"], "нужны адреса брокеров"),
+                             (["long_urls", ","], "нужны адреса брокеров"),
                              (["long_secs", "59"], "от 60 до 1800"), (["long_secs", "1801"], "от 60 до 1800")):
                 with self.assertRaisesRegex(ui.UserError, msg):
                     settings.cmd_set(bad)
             settings.cmd_set([])
         cfg = load_config()
-        self.assertEqual(cfg["long_urls"], ["https://a.example.com/1.bin", "https://b.example.net/2.bin"])
+        self.assertEqual(cfg["long_urls"], ["mqtt://a.example.com", "mqtt://b.example.net:1884"])
         self.assertEqual(cfg["long_secs"], 600)
-        self.assertIn("https://a.example.com/1.bin, https://b.example.net/2.bin", out.getvalue())
+        self.assertIn("mqtt://a.example.com, mqtt://b.example.net:1884", out.getvalue())
         self.assertEqual(settings.validate_config({"long_secs": 330, "long_urls": const.DEFAULTS["long_urls"]}), [])
-        errs = "\n".join(settings.validate_config({"long_secs": 30, "long_urls": "https://x.example.com"}))
+        errs = "\n".join(settings.validate_config({"long_secs": 30, "long_urls": "mqtt://x.example.com"}))
         self.assertIn("long_secs: нужно число от 60 до 1800", errs)
-        self.assertIn("long_urls: нужен список ссылок", errs)
+        self.assertIn("long_urls: нужен список адресов", errs)
         self.assertTrue(settings.validate_config({"long_urls": []}))
+        self.assertTrue(settings.validate_config({"long_urls": ["https://ntfy.sh/{topic}/json"]}))
         clean_home()
 
 

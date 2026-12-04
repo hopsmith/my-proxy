@@ -11,6 +11,17 @@ from .const import KEEPALIVE, SKIP_PROTOCOLS
 from .util import deep
 
 
+def ss2022(ob):
+    """Shadowsocks-2022 (методы 2022-…). В xray он работает через common/singbridge, а там чтение ждёт данных
+    не дольше 300 с — это зашито в код, настройки policy на него не действуют. Соединение, по которому 5 минут
+    ничего не пришло от программы (у клиента) или от сайта (у сервера), закрывается. Долгий ответ Claude молчит
+    дольше, пока сервер думает (например, вызов советника), — через такой выход или узел он обрывается."""
+    if not isinstance(ob, dict) or ob.get("protocol") != "shadowsocks":
+        return False
+    servers = (ob.get("settings") or {}).get("servers") or [{}]
+    return str(servers[0].get("method") or "").startswith("2022-")
+
+
 def _b64(s):
     s = s.strip().replace("-", "+").replace("_", "/")
     return base64.b64decode(s + "=" * (-len(s) % 4)).decode("utf-8", "replace")

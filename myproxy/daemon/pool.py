@@ -117,7 +117,7 @@ class PoolMixin:
         return bool(v) and v.get("ok") is True
 
     def long_due(self, nid, ttl, retry):
-        """Пора проверить долгие ответы: не проверялся, вердикт старше ttl, источник не отдал файл раньше retry."""
+        """Пора проверить долгие ответы: не проверялся, вердикт старше ttl, брокер не ответил раньше retry."""
         r = long_last(self.results, nid, self.long_exits())
         if not r:
             return True

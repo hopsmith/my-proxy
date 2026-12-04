@@ -179,5 +179,17 @@ class NodeIdentity(unittest.TestCase):
         self.assertEqual(links.node_names({}), set())
 
 
+class Shadowsocks2022(unittest.TestCase):
+    """Shadowsocks-2022 в xray рвёт соединение после 300 с без данных — такие выходы надо узнавать."""
+
+    def test_recognised_by_method(self):
+        self.assertTrue(links.ss2022(links.parse_link(ss(method="2022-blake3-aes-256-gcm", password="QUJD"))))
+        self.assertTrue(links.ss2022(links.parse_link(ss(method="2022-blake3-chacha20-poly1305", password="QUJD"))))
+        for other in (ss(), ss(method="aes-256-gcm"), vmess()):
+            self.assertFalse(links.ss2022(links.parse_link(other)), other)
+        for odd in (None, {}, {"protocol": "shadowsocks"}, {"protocol": "shadowsocks", "settings": {"servers": []}}):
+            self.assertFalse(links.ss2022(odd), odd)
+
+
 if __name__ == "__main__":
     unittest.main()

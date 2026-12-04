@@ -1,7 +1,7 @@
 """Конфиги xray: исходящие выходных точек и своего сервера, цепочка узел → выход (dialerProxy), узлы
 режима без подписок, балансировщики с маршрутом и рабочий конфиг службы целиком."""
-from .const import KEEPALIVE, STRATEGY, XRAY_LOG
-from .links import node_host, node_id, parse_link
+from .const import KEEPALIVE, POLICY, STRATEGY, XRAY_LOG
+from .links import node_host, node_id, parse_link, ss2022
 from .util import deep
 
 
@@ -17,6 +17,18 @@ def exit_outbound(e):
         raise ValueError(f"выход {e.get('name')}: нет link/address")
     ob.pop("tag", None)
     return ob
+
+
+def ss2022_exits(cfg):
+    """Имена выходов на Shadowsocks-2022: они рвут соединение после 5 минут тишины (см. links.ss2022)."""
+    out = []
+    for e in cfg["exits"]:
+        try:
+            if ss2022(exit_outbound(e)):
+                out.append(e["name"])
+        except (ValueError, KeyError, IndexError, TypeError):
+            pass
+    return out
 
 
 def server_outbound(srv):
@@ -116,8 +128,8 @@ def build_prod(cfg, nodes, members, fb, effective):
         "log": {"loglevel": "info", "error": str(XRAY_LOG), "access": "none"},
         "api": {"tag": "api", "listen": f"127.0.0.1:{cfg['api_port']}",
                 "services": ["HandlerService", "RoutingService", "ObservatoryService", "LoggerService"]},
-        # connIdle 300: 10 с убивали долгие ответы API; мёртвый путь ловит keepalive и наблюдатель
-        "policy": {"levels": {"0": {"handshake": 8, "connIdle": 300, "uplinkOnly": 5, "downlinkOnly": 10}}},
+        # тайм-ауты — см. POLICY; мёртвый путь ловят keepalive и наблюдатель, а не connIdle
+        "policy": deep(POLICY),
         "inbounds": inbounds,
         # первый исходящий — запасной маршрут по умолчанию: block, чтобы ничего не ушло мимо туннеля
         "outbounds": [{"tag": "block", "protocol": "blackhole"}] + list(hops.values()) + chains,

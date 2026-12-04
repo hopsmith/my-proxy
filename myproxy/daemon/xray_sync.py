@@ -1,16 +1,25 @@
 """Служба, часть «работающий xray»: привести пул и резерв к нужному составу через API — без
 перезапуска и обрыва соединений, сменить маршрут; запустить xray или подхватить уже
 работающий (после перезапуска службы или обновления)."""
+import json
 import re
 import time
 from pathlib import Path
 
 from ..config import active_exit
-from ..const import HOME, XRAY_JSON
+from ..const import HOME, POLICY, XRAY_JSON
 from ..subscriptions import russian_nodes
 from ..util import _alive, port_free, write_json
 from ..xray import kill_pids, start_xray, xray_pids
 from ..xray_config import build_prod, chain_parts, routing
+
+
+def running_policy():
+    """Тайм-ауты из конфига, с которым запущен рабочий xray (None — файла нет или он испорчен)."""
+    try:
+        return json.loads(XRAY_JSON.read_text(encoding="utf-8")).get("policy")
+    except (OSError, ValueError, AttributeError):
+        return None
 
 
 class XraySyncMixin:
@@ -141,8 +150,13 @@ class XraySyncMixin:
     def adopt_xray(self):
         """Подхватить уже работающий xray (после обновления/перезапуска службы) — без обрыва.
         Узлы в России, оставшиеся в нём от прежней версии, подхвату не мешают: первое же применение
-        пула уберёт их через API, без перезапуска xray."""
+        пула уберёт их через API, без перезапуска xray. Тайм-ауты (policy) через API не меняются: если xray
+        запущен с прежними, его перезапускают — один раз, после обновления."""
         pids = xray_pids(XRAY_JSON)
+        if pids and running_policy() != POLICY:
+            self.event("у работающего xray прежние тайм-ауты соединений — перезапускаю его с новыми")
+            kill_pids(pids)
+            return False
         if len(pids) == 1 and self.api.alive():
             tags = self.api.tags() or []
             members = self.live_members(tags)

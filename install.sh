@@ -81,7 +81,7 @@ crontab_remove() {
   fi
 }
 
-claude_env() {  # add | remove
+claude_env() {  # add | upgrade | remove
   [ "$CLAUDE" = 1 ] || return 0
   [ -d "$HOME/.claude" ] || command -v claude >/dev/null || return 0
   "$PY" - "$HOME/.claude/settings.json" "$1" "$CONF_DIR/config.json" <<'PY'
@@ -98,30 +98,49 @@ except FileNotFoundError:
 except ValueError:
     print("!! ~/.claude/settings.json — не JSON, не трогаю его")
     sys.exit(0)
+before = json.dumps(data, sort_keys=True)
 env = data.setdefault("env", {})
 proxy = f"http://127.0.0.1:{port}"
-if action == "add":
-    if env.get("HTTP_PROXY") == proxy and env.get("HTTPS_PROXY") == proxy:
-        sys.exit(0)
+# Claude Code сам обрывает ответ, если 5 минут не пришло ни байта, а долгий ответ (например, вызов советника)
+# молчит дольше. Предел поднимаем до 30 минут — больше Claude Code не принимает. Свои значения пользователя не трогаем.
+IDLE = {"CLAUDE_STREAM_IDLE_TIMEOUT_MS": "1800000", "API_TIMEOUT_MS": "1800000"}
+msgs = []
+if action == "add" and not (env.get("HTTP_PROXY") == proxy and env.get("HTTPS_PROXY") == proxy):
     env.update(HTTP_PROXY=proxy, HTTPS_PROXY=proxy)
     env.setdefault("NO_PROXY", "localhost,127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10")
-    msg = f"==> Claude Code будет ходить через {proxy} (~/.claude/settings.json; подействует в новых сессиях)"
-else:
+    msgs.append(f"==> Claude Code будет ходить через {proxy} (~/.claude/settings.json; подействует в новых сессиях)")
+if action in ("add", "upgrade") and env.get("HTTPS_PROXY") == proxy:
+    added = [k for k in IDLE if k not in env]
+    for k in added:
+        env[k] = IDLE[k]
+    if added:
+        msgs.append("==> Claude Code будет ждать долгие ответы до 30 минут (" + ", ".join(added) +
+                    "; подействует в новых сессиях)")
+if action == "remove":
     if env.get("HTTPS_PROXY") != proxy:
         sys.exit(0)
     for k in ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"):
         env.pop(k, None)
-    if not env:
-        data.pop("env")
-    msg = "==> убрал прокси из ~/.claude/settings.json"
+    for k, v in IDLE.items():
+        if env.get(k) == v:
+            env.pop(k)
+    msgs.append("==> убрал прокси из ~/.claude/settings.json")
+if not env:
+    data.pop("env")
+if json.dumps(data, sort_keys=True) == before:
+    sys.exit(0)
 os.makedirs(os.path.dirname(path), exist_ok=True)
+mode = 0o600
 if os.path.exists(path):
+    mode = os.stat(path).st_mode & 0o777
     shutil.copy2(path, path + ".bak-my-proxy")
-with open(path + ".tmp", "w") as f:
+fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+with os.fdopen(fd, "w") as f:
     json.dump(data, f, indent=2, ensure_ascii=False)
     f.write("\n")
+os.chmod(path + ".tmp", mode)
 os.replace(path + ".tmp", path)
-print(msg)
+print("\n".join(msgs))
 PY
 }
 
@@ -441,7 +460,7 @@ install_app
 ensure_path
 MODE="$(app --service-spec | "$PY" -c 'import json,sys; print(json.load(sys.stdin)["mode"])')"
 setup_config "$MODE"
-[ "$UPGRADE" = 1 ] || claude_env add
+if [ "$UPGRADE" = 1 ]; then claude_env upgrade; else claude_env add; fi
 migrate_legacy
 if [ "$SERVICE" = 1 ]; then install_service; else say "служба не установлена (--no-service); запуск: my-proxy start"; fi
 

@@ -1,7 +1,7 @@
 """Команда my-proxy exit …: выходные точки — список, выбор активной, добавление, удаление, подпись,
 запасные."""
 from ..config import active_exit, exit_label, exit_names, fallback_exits, load_config, save_config
-from ..links import link_name, node_host, parse_link
+from ..links import link_name, node_host, parse_link, ss2022
 from ..service import notify_daemon
 from ..ui import fail, paint
 from ..util import slug
@@ -21,12 +21,14 @@ def cmd_exits():
             print(f" {paint('●', 'ok')} {'server':<10} свой сервер {srv.get('name') or ''}  {paint(where, 'dim')}")
     for e in cfg["exits"]:
         try:
-            host = node_host(exit_outbound(e))
+            ob = exit_outbound(e)
+            host = node_host(ob)
         except (ValueError, KeyError, IndexError):
-            host = "?"
+            ob, host = None, "?"
         role = "" if direct else (" (активный)" if e["name"] == act else (" (запасной)" if e["name"] in fb else ""))
         mark = paint("●", "ok") if direct or e["name"] == act else (paint("○", "acc") if e["name"] in fb else " ")
-        print(f" {mark} {e['name']:<10} {e.get('label') or ''}{role}  {paint(host, 'dim')}")
+        warn = paint("  Shadowsocks-2022: рвёт долгие ответы (server/README.md)", "warn") if ss2022(ob) else ""
+        print(f" {mark} {e['name']:<10} {e.get('label') or ''}{role}  {paint(host, 'dim')}{warn}")
     if direct:
         print(paint("my-proxy exit add ИМЯ ССЫЛКА — добавить выходную точку · my-proxy sub add https://… — подключить подписку",
                     "dim"))
@@ -64,6 +66,10 @@ def cmd_exit_add(name, link, label=""):
         cfg["exit"] = name
     save_config(cfg)
     print(f"выход {name} добавлен ({node_host(ob)})" + ("" if cfg["exit"] != name else " и выбран"))
+    if ss2022(ob):
+        print(paint("  ▲ это Shadowsocks-2022: xray закрывает такие соединения после 5 минут без данных, и долгие "
+                    "ответы Claude (вызовы советника) будут обрываться. Лучше VLESS с шифрованием — "
+                    "см. server/README.md", "warn"))
     notify_daemon()
 
 

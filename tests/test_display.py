@@ -12,6 +12,7 @@ from unittest import mock
 from support import clean_home, outbound, ss
 
 from myproxy import const, links
+from myproxy.commands import exits as exits_cmd
 from myproxy.commands import nodes as nodes_cmd
 from myproxy.commands import status
 from myproxy.subscriptions import all_nodes, russian_nodes, sub_cache
@@ -92,10 +93,10 @@ class Screen(unittest.TestCase):
         ids = {v["name"]: k for k, v in st["nodes"].items()}
         now = time.time()
         st["results"][f"vps1|{ids['🇬🇧⚡Лондон-7 PLUS']}"]["long"] = {"ok": False, "t": now, "secs": 300,
-                                                                     "why": "обрыв на 300 с, дважды", "how": "stream"}
-        st["results"][f"vps1|{ids['🇩🇪Германия']}"]["long"] = {"ok": True, "t": now, "secs": 330, "why": "", "how": "stream"}
+                                                                     "why": "обрыв на 300 с тишины, дважды", "how": "idle"}
+        st["results"][f"vps1|{ids['🇩🇪Германия']}"]["long"] = {"ok": True, "t": now, "secs": 330, "why": "", "how": "idle"}
         st["results"][f"vps1|{ids['Auto 🇪🇺→ [🚀 Быстрый]']}"]["long"] = {"ok": None, "t": now, "secs": 0,
-                                                                         "why": "источник ответил HTTP 429", "how": "stream"}
+                                                                         "why": "брокер не принял вход (код 2)", "how": "idle"}
         st["long_running"] = [ids["🇳🇱 Нидерланды #2"]]
         const.STATE.write_text(json.dumps(st), encoding="utf-8")
         lines = self.run_cmd(status.cmd_status)
@@ -108,6 +109,23 @@ class Screen(unittest.TestCase):
         lines = self.run_cmd(nodes_cmd.cmd_nodes)
         self.assertTrue(any("GB Лондон-7 PLUS" in x and "рвёт долгие ответы (300 с)" in x for x in lines))
         self.assertIn("долгие ответы (дольше 5 мин): проверено 2 узла, держат 1", lines)
+
+    def test_ss2022_exit_is_flagged(self):
+        self.assertFalse(any("Shadowsocks-2022" in x for x in self.run_cmd(status.cmd_status)))
+        cfg = json.loads(const.CONFIG.read_text(encoding="utf-8"))
+        cfg["exits"][0]["link"] = ss(method="2022-blake3-aes-256-gcm", password="QUJD", host="vps1.example.net")
+        const.CONFIG.write_text(json.dumps(cfg), encoding="utf-8")
+        lines = self.run_cmd(status.cmd_status)
+        k = next(i for i, x in enumerate(lines) if x.startswith("Выход:"))
+        self.assertTrue(lines[k + 1].startswith("  ▲ выход vps1 — Shadowsocks-2022: xray закрывает"), lines[k + 1])
+        self.assertIn("Как перевести выход: server/README.md", lines[k + 1])
+        lines = self.run_cmd(exits_cmd.cmd_exits)
+        self.assertTrue(any("vps1" in x and "Shadowsocks-2022: рвёт долгие ответы" in x for x in lines), lines)
+        out = io.StringIO()
+        with mock.patch.object(exits_cmd, "notify_daemon"), contextlib.redirect_stdout(out):
+            exits_cmd.cmd_exit_add("vps2", ss(method="2022-blake3-aes-256-gcm", password="QUJD", host="vps2.example.net"))
+            exits_cmd.cmd_exit_add("vps3", ss(method="aes-256-gcm", host="vps3.example.net"))
+        self.assertEqual(out.getvalue().count("это Shadowsocks-2022"), 1, out.getvalue())
 
     def test_all_nodes_and_count(self):
         cfg = {"subscriptions": [{"name": "alpha", "url": "x"}], "exclude": ["peru"]}

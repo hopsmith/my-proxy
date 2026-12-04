@@ -1,15 +1,19 @@
-"""Служба, часть «долгие ответы»: фоновый поток проверяет, держат ли цепочки дольше 5 минут соединение,
-где клиент после запроса молчит (проверка — в longcheck). Не больше трёх проверок сразу и двух до одного выхода, запуск вразбивку; сначала
+"""Служба, часть «долгие ответы»: фоновый поток проверяет, держат ли цепочки соединение, по которому дольше
+5 минут не идёт ни байта (проверка — в longcheck). Не больше трёх проверок сразу и двух до одного выхода, запуск вразбивку; сначала
 участники пулов и резерв, потом ближайшие кандидаты; каждый узел — раз в сутки (и сразу, если у него сменились
 параметры: это уже другой узел). Узел, который рвёт долгие ответы, уходит из пула без спешки — как после
-неудачной быстрой проверки; остаётся, только если других рабочих туннелей нет, и тогда в журнале предупреждение."""
+неудачной быстрой проверки; остаётся, только если других рабочих туннелей нет, и тогда в журнале предупреждение.
+Если рвут все проверенные узлы до одного выхода — виноват, скорее всего, сам выход: об этом отдельная строка.
+Цепочки до выходов на Shadowsocks-2022 не проверяются: xray рвёт их через 300 с всегда, узлы тут ни при чём —
+о самом выходе в журнале предупреждение раз в сутки."""
 import random
 import threading
 import time
 
-from ..config import active_exit, fallback_exits
+from ..config import active_exit, exit_names, fallback_exits
 from ..const import LONG_GAP, LONG_PER_EXIT, LONG_RETRY, LONG_SLOTS, LONG_TTL
-from ..longcheck import kill_long_xrays, run_long
+from ..longcheck import LONG_HOW, kill_long_xrays, run_long
+from ..xray_config import ss2022_exits
 
 
 class LongWatchMixin:
@@ -27,8 +31,11 @@ class LongWatchMixin:
         used = set(self.members.get(act, []))
         spare = [i for i in self.ranked(act, True) + self.ranked(act, False) if i not in used]
         order += [(act, i) for i in list(dict.fromkeys(spare))[:self.cfg["pool_size"] + 3]]
+        cut = set(ss2022_exits(self.cfg))                   # исход известен заранее и узлов не касается
         seen, todo = set(), []
         for ex, i in order:
+            if ex in cut:
+                continue
             if i not in seen and self.node(i) and self.long_due(i, LONG_TTL, LONG_RETRY):
                 todo.append((ex, i))
             seen.add(i)
@@ -47,8 +54,11 @@ class LongWatchMixin:
 
     def long_tick(self):
         now = time.time()
-        if now - self.started < 120 or now < self.long_next or not self.cfg.get("long_urls"):
+        if now - self.started < 120:
             return                                          # сначала служба собирает пул
+        self.warn_ss2022()
+        if now < self.long_next or not self.cfg.get("long_urls"):
+            return
         with self.lock:                                     # результаты меняют другие потоки
             running = dict(self.long_running)
             todo = self.long_candidates() if len(running) < LONG_SLOTS else []
@@ -59,7 +69,7 @@ class LongWatchMixin:
             slot = min(set(range(LONG_SLOTS)) - busy)
             with self.lock:
                 self.long_running[nid] = (ex, slot)
-            first, self.long_turn = self.long_turn, self.long_turn + 1     # источники — по очереди
+            first, self.long_turn = self.long_turn, self.long_turn + 1     # брокеры — по очереди
             threading.Thread(target=self.long_one, args=(ex, nid, slot, first), daemon=True).start()
             self.long_next = now + LONG_GAP + random.uniform(0, 30)        # вразбивку, не пачкой
             return
@@ -86,9 +96,35 @@ class LongWatchMixin:
             self.event(f"{name}: рвёт долгие ответы ({r['why']}) — " + ("уходит из пула" if used else "в пул не берётся"))
             if used:
                 self.enqueue("repool")
+            self.warn_exit_cut(ex)
         elif r["ok"] is None and time.time() - self.long_src_warned > 3600:
             self.long_src_warned = time.time()
             self.event(f"проверка долгих ответов: {r['why']} — повторю позже")
+
+    def warn_ss2022(self):
+        """Выход на Shadowsocks-2022 рвёт долгие ответы всегда (см. links.ss2022) — сказать раз в сутки."""
+        act = active_exit(self.cfg)
+        used = exit_names(self.cfg) if act == "direct" else [act] + fallback_exits(self.cfg)
+        now = time.time()
+        for ex in ss2022_exits(self.cfg):
+            if ex in used and now - self.long_exit_warned.get(ex, 0) > LONG_TTL:
+                self.long_exit_warned[ex] = now
+                self.event(f"⚠ выход {ex} — Shadowsocks-2022: xray закрывает его соединения после 5 минут без данных "
+                           "(так устроен xray, настройками не меняется) — долгие ответы через него обрываются; "
+                           "узлы до него на это не проверяются. Как перевести выход: server/README.md")
+
+    def warn_exit_cut(self, ex):
+        """Все проверенные за сутки узлы до выхода ex (не меньше трёх) рвут молчащее соединение: похоже, рвёт не
+        узел, а сам выход или участок до него. Сказать об этом — не чаще раза в сутки."""
+        now = time.time()
+        with self.lock:
+            vs = [r.get("long") for k, r in self.results.items() if k.startswith(ex + "|")]
+        vs = [v for v in vs if v and v.get("how") == LONG_HOW and v.get("ok") is not None and now - v.get("t", 0) < LONG_TTL]
+        bad = sum(1 for v in vs if v["ok"] is False)
+        if bad >= 3 and bad == len(vs) and now - self.long_exit_warned.get(ex, 0) > LONG_TTL:
+            self.long_exit_warned[ex] = now
+            self.event(f"⚠ до выхода {ex} молчащее соединение рвётся на всех проверенных узлах ({bad}) — похоже, "
+                       "рвёт сам выход, а не узлы; см. README, раздел «Долгие ответы»")
 
     def job_repool(self):
         """Узел из пула рвёт долгие ответы: заменить без спешки (как после неудачной быстрой проверки)."""

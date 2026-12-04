@@ -7,7 +7,8 @@ from unittest import mock
 
 from support import clean_home, outbound, ss
 
-from myproxy import const, links, longcheck
+from myproxy import const, links, longcheck, xray_config
+from myproxy.config import load_config
 from myproxy.daemon import longwatch, xray_sync
 from myproxy.daemon.manager import Manager
 from myproxy.subscriptions import sub_cache
@@ -126,7 +127,7 @@ class LongAnswers(Pool):
         for k, n in enumerate(ns):
             self.check("de", n, 0.1 + k / 10)
         self.long("fi", ns[0], False)                       # рвёт до другого выхода — значит, рвёт сам узел
-        self.long("de", ns[3], None)                        # источник не отдал файл: не вина узла
+        self.long("de", ns[3], None)                        # брокер не ответил: не вина узла
         pool = self.m.pick("de", 3)
         self.assertNotIn(ns[0]["id"], pool)
         self.assertEqual(pool, [ns[1]["id"], ns[2]["id"], ns[3]["id"]])
@@ -187,7 +188,7 @@ class LongAnswers(Pool):
         self.m.cfg["pool_size"] = 2
         self.long("de", ns[1], True, age=3600)              # проверен час назад — рано
         self.long("de", ns[0], False, age=25 * 3600)        # рвал больше суток назад — пора снова
-        self.long("de", ns[3], None, age=600)               # источник не ответил 10 мин назад — рано
+        self.long("de", ns[3], None, age=600)               # брокер не ответил 10 мин назад — рано
         self.long("de", ns[4], None, age=2 * 3600)          # … 2 часа назад — пора
         todo = self.m.long_candidates()
         self.assertEqual([(ex, i) for ex, i in todo],
@@ -210,6 +211,47 @@ class LongAnswers(Pool):
                       const.LOG_FILE.read_text(encoding="utf-8"))
         self.assertEqual(self.m.jobs, ["repool"])
 
+    def test_exit_that_cuts_everyone_is_named_once(self):
+        ns = [node(i) for i in range(4)]
+        self.m.nodes = ns
+        report = {"ok": False, "t": self.now, "secs": 300, "why": "обрыв на 300 с тишины"}
+        for n in ns[:2]:
+            self.long("de", n, False)
+        self.m.long_report("de", ns[1]["id"], report)
+        self.assertNotIn("похоже, рвёт сам выход", const.LOG_FILE.read_text(encoding="utf-8"))   # двух мало
+        self.long("de", ns[2], False)
+        self.m.long_report("de", ns[2]["id"], report)
+        self.long("de", ns[3], False)
+        self.m.long_report("de", ns[3]["id"], report)
+        log = const.LOG_FILE.read_text(encoding="utf-8")
+        self.assertEqual(log.count("до выхода de молчащее соединение рвётся на всех проверенных узлах (3) — похоже, "
+                                   "рвёт сам выход"), 1)                     # раз в сутки, а не на каждый узел
+        self.m.long_exit_warned = {}
+        self.long("de", ns[0], True)                        # один узел держит — значит, выход ни при чём
+        self.m.long_report("de", ns[3]["id"], report)
+        self.assertEqual(const.LOG_FILE.read_text(encoding="utf-8").count("похоже, рвёт сам выход"), 1)
+
+    def test_ss2022_exit_is_not_checked_and_named_once(self):
+        self.m.cfg["exits"][1]["link"] = ss(method="2022-blake3-aes-256-gcm", password="QUJD", host="198.51.100.2")
+        ns = [node(i) for i in range(4)]
+        self.m.nodes = ns
+        for n in ns:
+            self.check("de", n, 0.1)
+            self.check("fi", n, 0.1)
+        self.m.members = {"de": [ns[0]["id"]], "fi": [ns[1]["id"]]}
+        self.m.fb = ["fi", ns[2]["id"]]
+        todo = self.m.long_candidates()
+        self.assertEqual({ex for ex, _i in todo}, {"de"})               # до fi — нет: исход известен заранее
+        self.assertEqual(todo[0], ("de", ns[0]["id"]))
+        self.m.started = self.now - 600
+        self.m.cfg["long_urls"] = []                        # о выходе — даже если проверки выключены
+        self.m.long_tick()
+        self.m.long_tick()
+        log = const.LOG_FILE.read_text(encoding="utf-8")
+        self.assertEqual(log.count("выход fi — Shadowsocks-2022: xray закрывает его соединения после 5 минут"), 1)
+        self.assertNotIn("выход de —", log)
+        self.assertEqual(self.m.long_running, {})
+
     def test_tick_spreads_checks_and_limits_them(self):
         ns = [node(i) for i in range(6)]
         self.m.nodes = ns
@@ -230,7 +272,7 @@ class LongAnswers(Pool):
             for _ in range(3):
                 self.m.long_next = 0
                 self.m.long_tick()
-        self.assertEqual(started[1], ("de", ns[1]["id"], 1, 1))  # источники — по очереди
+        self.assertEqual(started[1], ("de", ns[1]["id"], 1, 1))  # брокеры — по очереди
         self.assertEqual(len(started), 2)                       # до одного выхода — не больше двух сразу
         self.assertEqual(self.m.long_running, {ns[0]["id"]: ("de", 0), ns[1]["id"]: ("de", 1)})
 
@@ -259,7 +301,9 @@ class Adopt(unittest.TestCase):
     def tearDown(self):
         clean_home()
 
-    def adopt(self, tags):
+    def adopt(self, tags, policy=None):
+        """Подхват xray, запущенного с конфигом, где тайм-ауты = policy (по умолчанию — нынешние)."""
+        const.XRAY_JSON.write_text(json.dumps({"policy": const.POLICY if policy is None else policy}), encoding="utf-8")
         with mock.patch.object(xray_sync, "xray_pids", return_value=[4242]), \
                 mock.patch.object(xray_sync, "kill_pids", side_effect=self.killed.append), \
                 mock.patch.object(self.m.api, "alive", return_value=True), \
@@ -278,6 +322,20 @@ class Adopt(unittest.TestCase):
     def test_unknown_tunnels_still_restart_xray(self):
         self.assertFalse(self.adopt(["block", f"p-vps1-{self.ok_id}", "p-vps1-00000000ff"]))
         self.assertEqual(self.killed, [[4242]])
+
+    def test_old_timeouts_restart_xray_once(self):
+        # xray прежней версии (connIdle 300 рвал долгие ответы): тайм-ауты через API не меняются — перезапуск
+        old = {"levels": {"0": {"handshake": 8, "connIdle": 300, "uplinkOnly": 5, "downlinkOnly": 10}}}
+        self.assertFalse(self.adopt(["block", f"h-{self.ok_id}", f"p-vps1-{self.ok_id}"], policy=old))
+        self.assertEqual(self.killed, [[4242]])
+        self.assertIn("прежние тайм-ауты соединений", const.LOG_FILE.read_text(encoding="utf-8"))
+
+    def test_policy_waits_longer_than_claude_code(self):
+        # Claude Code с поднятым пределом ждёт тишину до 30 минут — xray должен ждать дольше
+        idle = const.POLICY["levels"]["0"]["connIdle"]
+        self.assertGreater(idle, 1800)
+        conf = xray_config.build_prod(load_config(), self.m.nodes, {}, None, "vps1")
+        self.assertEqual(conf["policy"], const.POLICY)
 
 
 if __name__ == "__main__":

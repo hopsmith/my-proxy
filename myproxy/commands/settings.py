@@ -11,6 +11,7 @@ import urllib.parse
 from ..config import load_config, save_config
 from ..const import CONFIG, HOME
 from ..links import node_host
+from ..longcheck import broker
 from ..service import daemon_pid, notify_daemon, restart_keep_xray
 from ..ui import confirm, fail, paint, short
 from ..util import read_json, write_json
@@ -29,7 +30,7 @@ SETTABLE = {
     "probe_url": (str, None, None, "адрес для проверки туннелей"),
     "check_url": (str, None, None, "адрес для сквозной проверки связи"),
     "long_secs": (int, 60, 1800, "долгие ответы: сколько секунд должно продержаться соединение"),
-    "long_urls": (list, None, None, "долгие ответы: потоки событий, {topic} — случайная тема (через запятую)"),
+    "long_urls": (list, None, None, "долгие ответы: MQTT-брокеры mqtt://имя[:порт] (через запятую)"),
 }
 
 
@@ -39,6 +40,10 @@ def shown(v):
 
 def is_url(v):
     return isinstance(v, str) and v.startswith(("http://", "https://"))
+
+
+def is_broker(v):
+    return isinstance(v, str) and broker(v) is not None
 
 
 def cmd_set(args):
@@ -58,8 +63,8 @@ def cmd_set(args):
         val = int(raw)
     elif typ is list:
         val = [u for u in re.split(r"[,\s]+", " ".join(args[1:])) if u]
-        if not val or not all(is_url(u) for u in val):
-            fail(f"{key}: нужны ссылки http(s)://… через запятую")
+        if not val or not all(is_broker(u) for u in val):
+            fail(f"{key}: нужны адреса брокеров mqtt://имя[:порт] через запятую")
     else:
         if not raw.startswith(("http://", "https://")):
             fail(f"{key}: нужна ссылка http(s)://…")
@@ -114,8 +119,8 @@ def validate_config(data):
                 errs.append(f"{k}: нужно число от {lo} до {hi}")
             if typ is str and not str(v).startswith(("http://", "https://")):
                 errs.append(f"{k}: нужна ссылка http(s)://…")
-            if typ is list and not (isinstance(v, list) and v and all(is_url(u) for u in v)):
-                errs.append(f'{k}: нужен список ссылок ["https://…", …]')
+            if typ is list and not (isinstance(v, list) and v and all(is_broker(u) for u in v)):
+                errs.append(f'{k}: нужен список адресов ["mqtt://…", …]')
     subs = data.get("subscriptions", [])
     if not isinstance(subs, list):
         errs.append("subscriptions: нужен список [ … ]")
